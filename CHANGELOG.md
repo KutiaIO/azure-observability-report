@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can change options and pages.
 
+## Unreleased
+
+- The website moved to [kutia.io/azure-observability-report](https://kutia.io/azure-observability-report/). The old addresses redirect to it.
+
 ## v0.4.0
 
 New:
@@ -23,7 +27,7 @@ Other changes:
 
 - `-ThrottleDelayMs` waits between requests, not between resources.
 - Tests run on every pull request.
-- The project is now part of [Kutia](https://kutia.io/en/). It has a [website](https://kutiaio.github.io/azure-observability-report/) with a guide and a sample report.
+- The project is now part of [Kutia](https://kutia.io/en/). It has a [website](https://kutia.io/azure-observability-report/) with a guide and a sample report.
 - The script moved from `AzObservabilityReport-v0.3.3/` to the root of the repository, so its address no longer changes with each version.
 - Fixed the lines of the topology, which appeared as black shapes.
 - Fixed the numbers beside the bars of the overview, which went out of their box on smaller screens.
