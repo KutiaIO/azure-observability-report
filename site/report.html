@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script src="js/theme.js"></script>
+<title>What the Azure Observability Report shows</title>
+<meta name="description" content="Every page of the Azure Observability Report: diagnostic settings, log categories, agents, data collection rules, workspaces and raw data.">
+<link rel="canonical" href="https://kutiaio.github.io/azure-observability-report/report.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="What the Azure Observability Report shows">
+<meta property="og:description" content="Every page of the Azure Observability Report: diagnostic settings, log categories, agents, data collection rules, workspaces and raw data.">
+<meta property="og:url" content="https://kutiaio.github.io/azure-observability-report/report.html">
+<meta property="og:image" content="https://kutiaio.github.io/azure-observability-report/social.png">
+<meta property="og:image:alt" content="Azure Observability Report: See what you are not monitoring in Azure">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="in">
+<a class="logo" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Azure Observability Report <small>by Kutia</small></span></a>
+<nav aria-label="Main">
+<a href="report.html" aria-current="page">The report</a>
+<a href="guide.html">Guide</a>
+<a href="sample/">Sample</a>
+<a href="https://github.com/KutiaIO/azure-observability-report">GitHub</a>
+</nav>
+<button class="theme" type="button">
+<span class="on-light"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z"/></svg><span class="sr">Switch to the dark theme</span></span>
+<span class="on-dark"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M4.3 15.7l1.1-1.1M14.6 5.4l1.1-1.1"/></svg><span class="sr">Switch to the light theme</span></span>
+</button>
+</div>
+</header>
+<main id="main">
+<div class="band"><div class="in">
+<div class="head">
+<h1>What the report shows</h1>
+<p class="lead">The links open each page in the sample report, which uses made-up data.</p>
+</div>
+<div class="page">
+<nav class="toc" aria-label="The report"><ul>
+<li><a href="#overview">Overview</a></li>
+<li><a href="#resources">Resources</a></li>
+<li><a href="#diagnostics">Diagnostic settings</a></li>
+<li><a href="#categories">Categories</a></li>
+<li><a href="#rules">Data collection rules</a></li>
+<li><a href="#machines">Machines and agents</a></li>
+<li><a href="#topology">Topology</a></li>
+<li><a href="#stores">Workspaces and Application Insights</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#data">Raw data</a></li>
+</ul></nav>
+<div class="doc">
+<section id="overview" aria-labelledby="overview-title">
+<h2 id="overview-title">Overview</h2>
+<p>The coverage of diagnostic settings, of the Azure Monitor Agent and of data collection rules. Then the subscriptions and the resource types with the most gaps, and the destinations in use.</p>
+<p><a href="sample/">Open this page in the sample</a></p>
+</section>
+<section id="resources" aria-labelledby="resources-title">
+<h2 id="resources-title">Resources</h2>
+<p>Every resource, with one of these states:</p>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">State</th><th scope="col">Meaning</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>Configured-AllLogs</code></th><td>A diagnostic setting sends the <code class="nb">allLogs</code> group</td></tr>
+<tr><th scope="row"><code>Configured-AllSupportedLogs</code></th><td>Each supported log category is on, one by one</td></tr>
+<tr><th scope="row"><code>Configured-PartialOrMetricsOnly</code></th><td>There is a diagnostic setting, but some logs are missing, or it sends only metrics</td></tr>
+<tr><th scope="row"><code>MissingDiagnosticSettings</code></th><td>The resource supports diagnostic settings and has none</td></tr>
+<tr><th scope="row"><code>NotSupportedOrUnknown</code></th><td>Azure returned no category for it, or the request failed</td></tr>
+</tbody>
+</table></div>
+<p>The coverage percentage only counts resources that support diagnostic settings. One setting is enough to count as covered, even if it sends only metrics. Look at the state to see what is missing.</p>
+<p><a href="sample/resources.html">Open this page in the sample</a></p>
+</section>
+<section id="diagnostics" aria-labelledby="diagnostics-title">
+<h2 id="diagnostics-title">Diagnostic settings</h2>
+<p>Each diagnostic setting, with its categories and its destinations: Log Analytics, a storage account, Event Hubs or a partner.</p>
+<p><a href="sample/diagnostics.html">Open this page in the sample</a></p>
+</section>
+<section id="categories" aria-labelledby="categories-title">
+<h2 id="categories-title">Categories</h2>
+<p>Each category that a resource supports, and whether it is on. Use it to find, for example, key vaults that do not send <code class="nb">AuditEvent</code>.</p>
+<p>The <code class="nb">allLogs</code> group turns every log category on. The <code class="nb">audit</code> group appears separately: the report does not guess which categories it covers, because that depends on the service.</p>
+<p><a href="sample/categories.html">Open this page in the sample</a></p>
+</section>
+<section id="rules" aria-labelledby="rules-title">
+<h2 id="rules-title">Data collection rules</h2>
+<p>The rules, their data flows and destinations, and what each one is associated with.</p>
+<p><a href="sample/dcr.html">Open this page in the sample</a></p>
+</section>
+<section id="machines" aria-labelledby="machines-title">
+<h2 id="machines-title">Machines and agents</h2>
+<p>Azure virtual machines and Azure Arc machines, with:</p>
+<ul>
+<li>The Azure Monitor Agent, and whether its installation succeeded</li>
+<li>Old agents, such as the Microsoft Monitoring Agent, which Microsoft retired in August 2024</li>
+<li>The data collection rules and endpoints of each machine</li>
+</ul>
+<p><a href="sample/vms.html">Open this page in the sample</a></p>
+</section>
+<section id="topology" aria-labelledby="topology-title">
+<h2 id="topology-title">Topology</h2>
+<p>A map from machines to rules and endpoints, with filters by subscription, resource group, type and state. Select an item to see its details.</p>
+<p><a href="sample/topology.html">Open this page in the sample</a></p>
+</section>
+<section id="stores" aria-labelledby="stores-title">
+<h2 id="stores-title">Workspaces and Application Insights</h2>
+<p>Log Analytics workspaces, with their price tier, retention and public access. With <code class="nb">-IncludeWorkspaceTables</code>, the plan and the retention of each table too.</p>
+<p>Application Insights resources, and the workspace of each one. A resource without a workspace is of the classic type.</p>
+<p><a href="sample/workspaces.html">Workspaces</a> and <a href="sample/appinsights.html">Application Insights</a> in the sample</p>
+</section>
+<section id="errors" aria-labelledby="errors-title">
+<h2 id="errors-title">Errors</h2>
+<p>What the script could not read, and why. Look here before you trust a low number: a missing permission looks like a gap.</p>
+<p><a href="sample/errors.html">Open this page in the sample</a></p>
+</section>
+<section id="data" aria-labelledby="data-title">
+<h2 id="data-title">Raw data</h2>
+<p>The <code class="nb">data</code> folder has the same content in 11 CSV files and one JSON file, for Excel, Power BI or a script of your own.</p>
+</section>
+</div>
+</div>
+</div></div>
+</main>
+<footer>
+<div class="in">
+<p>Open source, under the <a href="https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE">MIT license</a>. By <a href="https://kutia.io/en/">Kutia</a>. Not affiliated with Microsoft.<br>The tool has no telemetry.</p>
+<nav aria-label="Project">
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md">Changelog</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/issues">Report a problem</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/SECURITY.md">Security</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CONTRIBUTING.md">Contribute</a>
+</nav>
+</div>
+</footer>
+<script src="js/copy.js" defer></script>
+</body>
+</html>

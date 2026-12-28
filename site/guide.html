@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script src="js/theme.js"></script>
+<title>Azure Observability Report guide</title>
+<meta name="description" content="Download the script, give it the permissions it needs, choose the subscriptions, make it faster, and run it on a schedule.">
+<link rel="canonical" href="https://kutiaio.github.io/azure-observability-report/guide.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Azure Observability Report guide">
+<meta property="og:description" content="Download the script, give it the permissions it needs, choose the subscriptions, make it faster, and run it on a schedule.">
+<meta property="og:url" content="https://kutiaio.github.io/azure-observability-report/guide.html">
+<meta property="og:image" content="https://kutiaio.github.io/azure-observability-report/social.png">
+<meta property="og:image:alt" content="Azure Observability Report: See what you are not monitoring in Azure">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="in">
+<a class="logo" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Azure Observability Report <small>by Kutia</small></span></a>
+<nav aria-label="Main">
+<a href="report.html">The report</a>
+<a href="guide.html" aria-current="page">Guide</a>
+<a href="sample/">Sample</a>
+<a href="https://github.com/KutiaIO/azure-observability-report">GitHub</a>
+</nav>
+<button class="theme" type="button">
+<span class="on-light"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z"/></svg><span class="sr">Switch to the dark theme</span></span>
+<span class="on-dark"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M4.3 15.7l1.1-1.1M14.6 5.4l1.1-1.1"/></svg><span class="sr">Switch to the light theme</span></span>
+</button>
+</div>
+</header>
+<main id="main">
+<div class="band"><div class="in">
+<div class="head">
+<h1>Guide</h1>
+<p class="lead">From the download to a report that runs on a schedule.</p>
+</div>
+<div class="page">
+<nav class="toc" aria-label="Guide"><ul>
+<li><a href="#install">Install</a></li>
+<li><a href="#run">Generate the report</a></li>
+<li><a href="#scope">Choose the subscriptions</a></li>
+<li><a href="#options">Options</a></li>
+<li><a href="#speed">Make it faster</a></li>
+<li><a href="#discovery">How it lists resources</a></li>
+<li><a href="#permissions">Permissions</a></li>
+<li><a href="#automation">Run it on a schedule</a></li>
+<li><a href="#privacy">What is in the files</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#limits">Limits</a></li>
+</ul></nav>
+<div class="doc">
+<section id="install" aria-labelledby="install-title">
+<h2 id="install-title">Install</h2>
+<p>You need PowerShell 7 or later. Check it with <code class="nb">$PSVersionTable.PSVersion</code>. Install the Azure modules once:</p>
+<div class="code"><pre tabindex="0"><code>Install-Module Az.Accounts, Az.Monitor, Az.OperationalInsights, Az.ApplicationInsights -Scope CurrentUser</code></pre></div>
+<p>Then download the script:</p>
+<div class="code"><pre tabindex="0"><code>Invoke-WebRequest -OutFile Invoke-AzObservabilityReport.ps1 https://raw.githubusercontent.com/KutiaIO/azure-observability-report/main/Invoke-AzObservabilityReport.ps1</code></pre></div>
+<p>It is one text file, so you can read it before you run it. If Windows blocks it, use <code class="nb">Unblock-File ./Invoke-AzObservabilityReport.ps1</code>.</p>
+</section>
+<section id="run" aria-labelledby="run-title">
+<h2 id="run-title">Generate the report</h2>
+<div class="code"><pre tabindex="0"><code>Connect-AzAccount
+./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking' -OpenReport</code></pre></div>
+<p><code class="nb">-TestSubscription</code> limits it to one subscription, by ID or by a part of the name. When the result looks right, run it for all of them:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -OpenReport</code></pre></div>
+<p>The report goes to the <code class="nb">az-observability-report</code> folder. Open <code class="nb">index.html</code> in any browser. To share it, send the whole folder.</p>
+</section>
+<section id="scope" aria-labelledby="scope-title">
+<h2 id="scope-title">Choose the subscriptions</h2>
+<p>By default, subscriptions with <code class="nb">MSDN</code> or <code class="nb">Sponsorship</code> in the name are left out. To include them, pass an empty list:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -ExcludeSubscriptionNameContains @()</code></pre></div>
+<p>To leave out others, pass your own list, which replaces the default one:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -ExcludeSubscriptionNameContains 'MSDN', 'Sandbox'</code></pre></div>
+</section>
+<section id="options" aria-labelledby="options-title">
+<h2 id="options-title">Options</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">Option</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">-OutputPath</code></th><td>Folder for the report. The default is <code class="nb">./az-observability-report</code></td></tr>
+<tr><th scope="row"><code class="nb">-SubscriptionId</code></th><td>Only these subscriptions, by ID</td></tr>
+<tr><th scope="row"><code class="nb">-TestSubscription</code></th><td>Only one subscription, by ID or by a part of the name</td></tr>
+<tr><th scope="row"><code class="nb">-ExcludeSubscriptionNameContains</code></th><td>Leave out subscriptions with this text in the name</td></tr>
+<tr><th scope="row"><code class="nb">-IncludeResourceType</code></th><td>Only these resource types, such as <code class="nb">microsoft.keyvault/vaults</code></td></tr>
+<tr><th scope="row"><code class="nb">-ExcludeResourceType</code></th><td>Leave out these resource types</td></tr>
+<tr><th scope="row"><code class="nb">-IncludeWorkspaceTables</code></th><td>Also read the plan and the retention of each Log Analytics table</td></tr>
+<tr><th scope="row"><code class="nb">-DiscoveryMode</code></th><td>How to list the resources. See <a href="#discovery">below</a></td></tr>
+<tr><th scope="row"><code class="nb">-ThrottleDelayMs</code></th><td>Wait this long between resources, in milliseconds</td></tr>
+<tr><th scope="row"><code class="nb">-OpenReport</code></th><td>Open the report in the browser at the end</td></tr>
+</tbody>
+</table></div>
+<p><code class="nb">Get-Help ./Invoke-AzObservabilityReport.ps1 -Full</code> lists the others.</p>
+</section>
+<section id="speed" aria-labelledby="speed-title">
+<h2 id="speed-title">Make it faster</h2>
+<p>The script makes about two requests for each resource and one for each machine. In a large environment, limit what it reads:</p>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">Option</th><th scope="col">What you lose</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">-IncludeResourceType</code></th><td>The other resource types</td></tr>
+<tr><th scope="row"><code class="nb">-SkipDiagnosticCategories</code></th><td>The list of missing categories. Resources without a diagnostic setting no longer count as gaps, so the coverage percentage is not useful</td></tr>
+<tr><th scope="row"><code class="nb">-SkipDiagnosticSettings</code></th><td>Everything about diagnostic settings</td></tr>
+<tr><th scope="row"><code class="nb">-SkipMachineDcrAssociationScan</code></th><td>Most links between machines and data collection rules</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="discovery" aria-labelledby="discovery-title">
+<h2 id="discovery-title">How it lists resources</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col"><code class="nb">-DiscoveryMode</code></th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">Auto</code></th><td>The default. Azure Resource Graph over REST, then the other two if it fails</td></tr>
+<tr><th scope="row"><code class="nb">ResourceGraphRest</code></th><td>Only Azure Resource Graph over REST</td></tr>
+<tr><th scope="row"><code class="nb">ResourceGraph</code></th><td>Only <code class="nb">Search-AzGraph</code>. Needs the <code class="nb">Az.ResourceGraph</code> module</td></tr>
+<tr><th scope="row"><code class="nb">AzResource</code></th><td>Only <code class="nb">Get-AzResource</code>. The slowest</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="permissions" aria-labelledby="permissions-title">
+<h2 id="permissions-title">Permissions</h2>
+<p>The Reader role on the subscriptions, or on a management group above them, is enough. It covers diagnostic settings, data collection rules, workspaces and Application Insights.</p>
+<p>The script reads the configuration of the workspaces. It does not run queries on the logs.</p>
+</section>
+<section id="automation" aria-labelledby="automation-title">
+<h2 id="automation-title">Run it on a schedule</h2>
+<p>On a machine or runner with a managed identity that has the Reader role:</p>
+<div class="code"><pre tabindex="0"><code>Connect-AzAccount -Identity
+$report = ./Invoke-AzObservabilityReport.ps1 -OutputPath ./report
+
+if ($report.Errors -gt 0) {
+    Write-Warning "$($report.Errors) errors. See data/collection-errors.csv"
+}</code></pre></div>
+<p>The script returns the paths and the totals. Keep the result in a place with restricted access.</p>
+</section>
+<section id="privacy" aria-labelledby="privacy-title">
+<h2 id="privacy-title">What is in the files</h2>
+<p>The report has the names, IDs and monitoring configuration of your resources, the tenant ID, the account that ran it and the name of the computer. Anyone with the folder can read all of it. Treat it as confidential: it shows what you do not monitor. Do not attach it to a public issue.</p>
+<p>The report loads nothing from the internet.</p>
+</section>
+<section id="troubleshooting" aria-labelledby="troubleshooting-title">
+<h2 id="troubleshooting-title">Troubleshooting</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">What you see</th><th scope="col">What to do</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>No Azure context was found</code></th><td>Run <code class="nb">Connect-AzAccount</code></td></tr>
+<tr><th scope="row"><code>Required module not found/loaded</code></th><td>Install the modules of <a href="#install">the first step</a></td></tr>
+<tr><th scope="row">A subscription is missing</th><td>Check <a href="#scope">the names that are left out</a>, and the tenant with <code class="nb">Get-AzContext</code></td></tr>
+<tr><th scope="row"><code>Argument types do not match</code></th><td>Use <code class="nb">-DiscoveryMode ResourceGraphRest</code></td></tr>
+<tr><th scope="row">Azure answers that there are too many requests</th><td>Use <code class="nb">-ThrottleDelayMs 200</code>, or fewer subscriptions at a time</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="limits" aria-labelledby="limits-title">
+<h2 id="limits-title">Limits</h2>
+<ul>
+<li>It reads the configuration, not the logs. A resource can be configured and still send nothing.</li>
+<li>It does not check alerts, action groups or workbooks.</li>
+<li>Resource types without diagnostic categories appear as <code class="nb">NotSupportedOrUnknown</code>, and do not count in the coverage.</li>
+<li>Extensions of machines are not counted as resources.</li>
+<li>It is a picture of one moment. It does not compare two reports.</li>
+</ul>
+</section>
+</div>
+</div>
+</div></div>
+</main>
+<footer>
+<div class="in">
+<p>Open source, under the <a href="https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE">MIT license</a>. By <a href="https://kutia.io/en/">Kutia</a>. Not affiliated with Microsoft.<br>The tool has no telemetry.</p>
+<nav aria-label="Project">
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md">Changelog</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/issues">Report a problem</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/SECURITY.md">Security</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CONTRIBUTING.md">Contribute</a>
+</nav>
+</div>
+</footer>
+<script src="js/copy.js" defer></script>
+</body>
+</html>
