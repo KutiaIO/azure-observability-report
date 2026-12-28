@@ -12,11 +12,19 @@ Website: https://kutiaio.github.io/azure-observability-report/ · [Guide](https:
 
 ## Start
 
+Try it first with made-up data. This needs only PowerShell 7:
+
+```powershell
+Invoke-WebRequest -OutFile Invoke-AzObservabilityReport.ps1 https://raw.githubusercontent.com/KutiaIO/azure-observability-report/main/Invoke-AzObservabilityReport.ps1
+./Invoke-AzObservabilityReport.ps1 -SampleData -OpenReport
+```
+
+Then run it in your environment.
+
 You need PowerShell 7 or later, and the Reader role on the subscriptions.
 
 ```powershell
 Install-Module Az.Accounts, Az.Monitor, Az.OperationalInsights, Az.ApplicationInsights -Scope CurrentUser
-Invoke-WebRequest -OutFile Invoke-AzObservabilityReport.ps1 https://raw.githubusercontent.com/KutiaIO/azure-observability-report/main/Invoke-AzObservabilityReport.ps1
 
 Connect-AzAccount
 ./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking' -OpenReport
@@ -24,13 +32,14 @@ Connect-AzAccount
 
 `-TestSubscription` limits it to one subscription, by ID or by a part of the name. Without it, the script reads all the enabled subscriptions, except those with `MSDN` or `Sponsorship` in the name. To include them too, add `-ExcludeSubscriptionNameContains @()`.
 
-The script makes about two requests for each resource, so a large environment takes time. The guide explains [how to make it faster](https://kutiaio.github.io/azure-observability-report/guide.html#speed).
+The script asks Azure about each resource, so a large environment takes time. The guide explains [how to make it faster](https://kutiaio.github.io/azure-observability-report/guide.html#speed).
 
 ## What the report shows
 
 | Page | What it shows |
 |---|---|
 | Overview | Coverage of diagnostic settings, agents and data collection rules, and where the gaps are |
+| Changes | What was added, removed or changed since an earlier report, with `-CompareWith` |
 | Resources | Every resource, and whether it sends all logs, some logs or nothing |
 | Diagnostic settings | Each setting, with its categories and destinations |
 | Categories | The log and metric categories that each resource supports, and the ones that are on |
@@ -43,7 +52,7 @@ The script makes about two requests for each resource, so a large environment ta
 
 The `data` folder has the same content in CSV and JSON.
 
-The report describes your environment and what you do not monitor in it, so treat it as confidential.
+The report describes your environment and what you do not monitor in it, so treat it as confidential. To show it to other people, add `-Anonymize`, which [replaces names, IDs and addresses with labels](https://kutiaio.github.io/azure-observability-report/guide.html#share).
 
 ## Options
 

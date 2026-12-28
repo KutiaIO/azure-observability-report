@@ -2,11 +2,29 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can change options and pages.
 
-## Unreleased
+## v0.4.0
 
+New:
+
+- `-CompareWith` compares the report with an earlier one. The new Changes page and `data/changes.csv` show what was added, removed or changed.
+- `-Anonymize` replaces names, IDs and addresses with labels, so that you can share a report.
+- `-SampleData` shows a report from made-up data, without Azure and without the Az modules.
+- The script reads 20 resources or machines in each request, in place of one at a time. If Azure refuses that, it goes back to one at a time. This was tested with made-up answers, not in a large environment yet.
+- New look, with a light and a dark theme, icons in place of symbols, and a menu that fits on a phone.
+- The script has the header that the PowerShell Gallery needs, and complete help: `Get-Help ./Invoke-AzObservabilityReport.ps1 -Full`.
+
+Fixed:
+
+- The daily cap of a workspace appeared as raw text.
+- Old agents appeared in green, and resources without support for diagnostic settings appeared in red.
+- Some messages were in Portuguese.
+
+Other changes:
+
+- `-ThrottleDelayMs` waits between requests, not between resources.
+- Tests run on every pull request.
 - The project is now part of [Kutia](https://kutia.io/en/). It has a [website](https://kutiaio.github.io/azure-observability-report/) with a guide and a sample report.
 - The script moved from `AzObservabilityReport-v0.3.3/` to the root of the repository, so its address no longer changes with each version.
-- `tools/New-SampleReport.ps1` creates a sample report from made-up data, without Azure.
 - Fixed the lines of the topology, which appeared as black shapes.
 - Fixed the numbers beside the bars of the overview, which went out of their box on smaller screens.
 

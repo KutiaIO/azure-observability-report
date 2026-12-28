@@ -8,6 +8,9 @@
 <title>Azure Observability Report: see what you are not monitoring in Azure</title>
 <meta name="description" content="Free, open source PowerShell script that shows which Azure resources and machines send no logs or metrics, in an offline HTML report. Read-only.">
 <link rel="canonical" href="https://kutiaio.github.io/azure-observability-report/">
+<link rel="alternate" hreflang="en" href="https://kutiaio.github.io/azure-observability-report/">
+<link rel="alternate" hreflang="pt-BR" href="https://kutiaio.github.io/azure-observability-report/pt/">
+<link rel="alternate" hreflang="x-default" href="https://kutiaio.github.io/azure-observability-report/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Azure Observability Report: see what you are not monitoring in Azure">
 <meta property="og:description" content="Free, open source PowerShell script that shows which Azure resources and machines send no logs or metrics, in an offline HTML report. Read-only.">
@@ -30,6 +33,7 @@
 <a href="guide.html">Guide</a>
 <a href="sample/">Sample</a>
 <a href="https://github.com/KutiaIO/azure-observability-report">GitHub</a>
+<a href="pt/" lang="pt-BR" hreflang="pt-BR">Português</a>
 </nav>
 <button class="theme" type="button">
 <span class="on-light"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z"/></svg><span class="sr">Switch to the dark theme</span></span>
@@ -91,11 +95,14 @@
 <section class="band mist" aria-labelledby="start">
 <div class="in split">
 <div>
-<h2 id="start">Start with one subscription</h2>
-<p class="lead">The script asks Azure about each resource, so a large environment takes time. Try one subscription first, then run it for all of them.</p>
+<h2 id="start">Try it without Azure</h2>
+<p class="lead"><code class="nb">-SampleData</code> writes a full report from made-up data. It needs only PowerShell 7.</p>
+<p class="lead">Then sign in, and start with one subscription.</p>
 <p style="margin-top:18px"><a href="guide.html">Read the guide</a></p>
 </div>
-<div class="code"><pre tabindex="0"><code>Connect-AzAccount
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -SampleData -OpenReport
+
+Connect-AzAccount
 ./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking'</code></pre></div>
 </div>
 </section>
@@ -129,5 +136,6 @@
 </div>
 </footer>
 <script src="js/copy.js" defer></script>
+<script src="js/analytics.js" defer></script>
 </body>
 </html>
