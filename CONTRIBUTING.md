@@ -25,10 +25,19 @@ You need PowerShell 7 or later. This runs the real script with made-up data. It 
 ```powershell
 git clone https://github.com/KutiaIO/azure-observability-report.git
 cd azure-observability-report
-./tools/New-SampleReport.ps1 -OutputPath ./sample
+./Invoke-AzObservabilityReport.ps1 -SampleData -OutputPath ./sample -OpenReport
 ```
 
-It fails if the collection has an error. Then open `sample/index.html` and look at the pages that you changed. If your change calls another Azure command, add a stand-in for it in `tools/New-SampleReport.ps1`. Test with a real subscription too, with `-TestSubscription`.
+Look at the pages that you changed. If your change calls another Azure command, add a stand-in for it in the "Sample data" region of the script. Then run the tests, which also run on every pull request:
+
+```powershell
+Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser
+Invoke-Pester ./tests
+```
+
+When the report has a new property, `-Anonymize` hides its text. If the text comes from Azure and identifies nobody, such as a region or a state, add the property to `$script:safeProperties`.
+
+Test with a real subscription too, with `-TestSubscription`.
 
 Test data must not have names, addresses or IDs from a real environment.
 
@@ -41,3 +50,10 @@ Test data must not have names, addresses or IDs from a real environment.
 - If you change an option, a permission or a page, update the website in `site/`. It is plain HTML, and a push to `main` publishes it.
 
 Contributions are under the [MIT](LICENSE) license.
+
+## Release a version
+
+For maintainers. A version in the PowerShell Gallery cannot be replaced or deleted, so check it first.
+
+1. In a pull request, change the version in the first lines of the script and in `$script:reportVersion`, and give the changes a title with the version in [CHANGELOG.md](CHANGELOG.md).
+2. Merge it, and run "Publish to the PowerShell Gallery" in the Actions tab. It publishes the script and creates the tag. It needs the `PSGALLERY_API_KEY` secret.

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script src="../js/theme.js"></script>
+<title>Guia do Azure Observability Report</title>
+<meta name="description" content="Baixe o script, dê as permissões necessárias, escolha as assinaturas, deixe mais rápido e rode em um agendamento.">
+<link rel="canonical" href="https://kutiaio.github.io/azure-observability-report/pt/guide.html">
+<link rel="alternate" hreflang="en" href="https://kutiaio.github.io/azure-observability-report/guide.html">
+<link rel="alternate" hreflang="pt-BR" href="https://kutiaio.github.io/azure-observability-report/pt/guide.html">
+<link rel="alternate" hreflang="x-default" href="https://kutiaio.github.io/azure-observability-report/guide.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Guia do Azure Observability Report">
+<meta property="og:description" content="Baixe o script, dê as permissões necessárias, escolha as assinaturas, deixe mais rápido e rode em um agendamento.">
+<meta property="og:url" content="https://kutiaio.github.io/azure-observability-report/pt/guide.html">
+<meta property="og:image" content="https://kutiaio.github.io/azure-observability-report/social.png">
+<meta property="og:image:alt" content="Azure Observability Report: See what you are not monitoring in Azure">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Ir para o conteúdo</a>
+<header class="top">
+<div class="in">
+<a class="logo" href="./"><img src="../favicon.svg" alt="" width="32" height="32"><span>Azure Observability Report <small>da Kutia</small></span></a>
+<nav aria-label="Principal">
+<a href="report.html">O relatório</a>
+<a href="guide.html" aria-current="page">Guia</a>
+<a href="../sample/">Exemplo</a>
+<a href="https://github.com/KutiaIO/azure-observability-report">GitHub</a>
+<a href="../guide.html" lang="en" hreflang="en">English</a>
+</nav>
+<button class="theme" type="button">
+<span class="on-light"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z"/></svg><span class="sr">Mudar para o tema escuro</span></span>
+<span class="on-dark"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M4.3 15.7l1.1-1.1M14.6 5.4l1.1-1.1"/></svg><span class="sr">Mudar para o tema claro</span></span>
+</button>
+</div>
+</header>
+<main id="main">
+<div class="band"><div class="in">
+<div class="head">
+<h1>Guia</h1>
+<p class="lead">Do download a um relatório que roda sozinho.</p>
+</div>
+<div class="page">
+<nav class="toc" aria-label="Guia"><ul>
+<li><a href="#install">Instalar</a></li>
+<li><a href="#sample">Testar sem o Azure</a></li>
+<li><a href="#run">Gerar o relatório</a></li>
+<li><a href="#scope">Escolher as assinaturas</a></li>
+<li><a href="#options">Opções</a></li>
+<li><a href="#compare">Comparar dois relatórios</a></li>
+<li><a href="#share">Compartilhar sem nomes reais</a></li>
+<li><a href="#speed">Deixar mais rápido</a></li>
+<li><a href="#discovery">Como ele lista os recursos</a></li>
+<li><a href="#permissions">Permissões</a></li>
+<li><a href="#automation">Rodar em um agendamento</a></li>
+<li><a href="#privacy">O que fica nos arquivos</a></li>
+<li><a href="#troubleshooting">Problemas comuns</a></li>
+<li><a href="#limits">Limites</a></li>
+</ul></nav>
+<div class="doc">
+<section id="install" aria-labelledby="install-title">
+<h2 id="install-title">Instalar</h2>
+<p>Você precisa do PowerShell 7 ou mais novo. Confira com <code class="nb">$PSVersionTable.PSVersion</code>. Instale os módulos do Azure uma vez:</p>
+<div class="code"><pre tabindex="0"><code>Install-Module Az.Accounts, Az.Monitor, Az.OperationalInsights, Az.ApplicationInsights -Scope CurrentUser</code></pre></div>
+<p>Depois, baixe o script:</p>
+<div class="code"><pre tabindex="0"><code>Invoke-WebRequest -OutFile Invoke-AzObservabilityReport.ps1 https://raw.githubusercontent.com/KutiaIO/azure-observability-report/main/Invoke-AzObservabilityReport.ps1</code></pre></div>
+<p>É um arquivo de texto, então você pode ler antes de rodar. Se o Windows bloquear, use <code class="nb">Unblock-File ./Invoke-AzObservabilityReport.ps1</code>.</p>
+</section>
+<section id="sample" aria-labelledby="sample-title">
+<h2 id="sample-title">Testar sem o Azure</h2>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -SampleData -OpenReport</code></pre></div>
+<p>Isso gera um relatório completo com dados inventados. Não se conecta ao Azure e não precisa dos módulos do Azure. O <a href="../sample/">exemplo deste site</a> usa os mesmos dados.</p>
+</section>
+<section id="run" aria-labelledby="run-title">
+<h2 id="run-title">Gerar o relatório</h2>
+<div class="code"><pre tabindex="0"><code>Connect-AzAccount
+./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking' -OpenReport</code></pre></div>
+<p><code class="nb">-TestSubscription</code> limita a uma assinatura, pelo ID ou por uma parte do nome. Quando o resultado parecer certo, rode para todas:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -OpenReport</code></pre></div>
+<p>O relatório vai para a pasta <code class="nb">az-observability-report</code>. Abra o <code class="nb">index.html</code> em qualquer navegador. Para compartilhar, envie a pasta inteira.</p>
+</section>
+<section id="scope" aria-labelledby="scope-title">
+<h2 id="scope-title">Escolher as assinaturas</h2>
+<p>Por padrão, assinaturas com <code class="nb">MSDN</code> ou <code class="nb">Sponsorship</code> no nome ficam de fora. Para incluir, passe uma lista vazia:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -ExcludeSubscriptionNameContains @()</code></pre></div>
+<p>Para deixar outras de fora, passe a sua lista, que substitui a padrão:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -ExcludeSubscriptionNameContains 'MSDN', 'Sandbox'</code></pre></div>
+</section>
+<section id="options" aria-labelledby="options-title">
+<h2 id="options-title">Opções</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">Opção</th><th scope="col">Uso</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">-OutputPath</code></th><td>Pasta do relatório. O padrão é <code class="nb">./az-observability-report</code></td></tr>
+<tr><th scope="row"><code class="nb">-SubscriptionId</code></th><td>Só estas assinaturas, pelo ID</td></tr>
+<tr><th scope="row"><code class="nb">-TestSubscription</code></th><td>Só uma assinatura, pelo ID ou por uma parte do nome</td></tr>
+<tr><th scope="row"><code class="nb">-ExcludeSubscriptionNameContains</code></th><td>Deixa de fora as assinaturas com este texto no nome</td></tr>
+<tr><th scope="row"><code class="nb">-IncludeResourceType</code></th><td>Só estes tipos de recurso, como <code class="nb">microsoft.keyvault/vaults</code></td></tr>
+<tr><th scope="row"><code class="nb">-ExcludeResourceType</code></th><td>Deixa de fora estes tipos de recurso</td></tr>
+<tr><th scope="row"><code class="nb">-IncludeWorkspaceTables</code></th><td>Lê também o plano e a retenção de cada tabela do Log Analytics</td></tr>
+<tr><th scope="row"><code class="nb">-DiscoveryMode</code></th><td>Como listar os recursos. Veja <a href="#discovery">abaixo</a></td></tr>
+<tr><th scope="row"><code class="nb">-ThrottleDelayMs</code></th><td>Espera este tempo entre os pedidos, em milissegundos</td></tr>
+<tr><th scope="row"><code class="nb">-CompareWith</code></th><td>Mostra o que mudou desde o relatório desta pasta. Veja <a href="#compare">abaixo</a></td></tr>
+<tr><th scope="row"><code class="nb">-Anonymize</code></th><td>Esconde nomes, IDs e endereços. Veja <a href="#share">abaixo</a></td></tr>
+<tr><th scope="row"><code class="nb">-SampleData</code></th><td>Usa dados inventados e não se conecta ao Azure</td></tr>
+<tr><th scope="row"><code class="nb">-OpenReport</code></th><td>Abre o relatório no navegador no final</td></tr>
+</tbody>
+</table></div>
+<p><code class="nb">Get-Help ./Invoke-AzObservabilityReport.ps1 -Full</code> lista as outras, em inglês.</p>
+</section>
+<section id="compare" aria-labelledby="compare-title">
+<h2 id="compare-title">Comparar dois relatórios</h2>
+<p>Guarde a pasta de cada relatório. Para ver o que mudou desde um deles, aponte para a pasta:</p>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -OutputPath ./junho -CompareWith ./maio</code></pre></div>
+<p>A página <code class="nb">Changes</code> lista os recursos que apareceram ou sumiram, e o que mudou nas configurações de diagnóstico, máquinas, regras e workspaces. A mesma lista está em <code class="nb">data/changes.csv</code>. Use as mesmas assinaturas e opções nos dois relatórios.</p>
+</section>
+<section id="share" aria-labelledby="share-title">
+<h2 id="share-title">Compartilhar sem nomes reais</h2>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -OutputPath ./sem-nomes -Anonymize</code></pre></div>
+<p>Nomes de assinaturas, grupos, recursos e pessoas, IDs e endereços viram rótulos, como <code class="nb">resource-12</code>, nas páginas e nos dados brutos. O mesmo valor sempre recebe o mesmo rótulo, então as páginas continuam ligadas entre si. Tipos, regiões, categorias de log e quantidades ficam.</p>
+<p>Confira o resultado antes de compartilhar: uma combinação rara de serviços e regiões ainda pode apontar para uma empresa. Um relatório com rótulos não serve para o <code class="nb">-CompareWith</code>, então guarde também o original.</p>
+</section>
+<section id="speed" aria-labelledby="speed-title">
+<h2 id="speed-title">Deixar mais rápido</h2>
+<p>O script pergunta ao Azure sobre cada recurso e cada máquina, 20 em cada pedido. Em um ambiente grande, você também pode limitar o que ele lê:</p>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">Opção</th><th scope="col">O que você perde</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">-IncludeResourceType</code></th><td>Os outros tipos de recurso</td></tr>
+<tr><th scope="row"><code class="nb">-SkipDiagnosticCategories</code></th><td>A lista de categorias que faltam. Recursos sem configuração de diagnóstico deixam de contar como lacuna, então a porcentagem de cobertura não serve</td></tr>
+<tr><th scope="row"><code class="nb">-SkipDiagnosticSettings</code></th><td>Tudo sobre configurações de diagnóstico</td></tr>
+<tr><th scope="row"><code class="nb">-SkipMachineDcrAssociationScan</code></th><td>A maioria das ligações entre máquinas e regras de coleta</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="discovery" aria-labelledby="discovery-title">
+<h2 id="discovery-title">Como ele lista os recursos</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col"><code class="nb">-DiscoveryMode</code></th><th scope="col">O que faz</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code class="nb">Auto</code></th><td>O padrão. Azure Resource Graph por REST, e depois os outros dois se falhar</td></tr>
+<tr><th scope="row"><code class="nb">ResourceGraphRest</code></th><td>Só o Azure Resource Graph por REST</td></tr>
+<tr><th scope="row"><code class="nb">ResourceGraph</code></th><td>Só o <code class="nb">Search-AzGraph</code>. Precisa do módulo <code class="nb">Az.ResourceGraph</code></td></tr>
+<tr><th scope="row"><code class="nb">AzResource</code></th><td>Só o <code class="nb">Get-AzResource</code>. O mais lento</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="permissions" aria-labelledby="permissions-title">
+<h2 id="permissions-title">Permissões</h2>
+<p>Basta a função Reader nas assinaturas, ou em um grupo de gerenciamento acima delas. Ela cobre configurações de diagnóstico, regras de coleta, workspaces e Application Insights.</p>
+<p>O script lê a configuração dos workspaces. Ele não faz consultas nos logs.</p>
+</section>
+<section id="automation" aria-labelledby="automation-title">
+<h2 id="automation-title">Rodar em um agendamento</h2>
+<p>Em uma máquina ou runner com identidade gerenciada que tenha a função Reader:</p>
+<div class="code"><pre tabindex="0"><code>Connect-AzAccount -Identity
+$report = ./Invoke-AzObservabilityReport.ps1 -OutputPath ./report
+
+if ($report.Errors -gt 0) {
+    Write-Warning "$($report.Errors) erros. Veja data/collection-errors.csv"
+}</code></pre></div>
+<p>O script devolve os caminhos e os totais. Guarde o resultado em um lugar com acesso restrito.</p>
+</section>
+<section id="privacy" aria-labelledby="privacy-title">
+<h2 id="privacy-title">O que fica nos arquivos</h2>
+<p>O relatório tem os nomes, IDs e a configuração de monitoramento dos seus recursos, o ID do tenant, a conta que o gerou e o nome do computador. Quem tem a pasta pode ler tudo. Trate como confidencial: ele mostra o que você não monitora. Não anexe a uma issue pública. Para mostrar a outras pessoas, <a href="#share">esconda os nomes</a>.</p>
+<p>O relatório não carrega nada da internet.</p>
+</section>
+<section id="troubleshooting" aria-labelledby="troubleshooting-title">
+<h2 id="troubleshooting-title">Problemas comuns</h2>
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">O que você vê</th><th scope="col">O que fazer</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>No Azure context was found</code></th><td>Rode <code class="nb">Connect-AzAccount</code></td></tr>
+<tr><th scope="row"><code>Required module not found/loaded</code></th><td>Instale os módulos do <a href="#install">primeiro passo</a></td></tr>
+<tr><th scope="row">Falta uma assinatura</th><td>Confira <a href="#scope">os nomes que ficam de fora</a>, e o tenant com <code class="nb">Get-AzContext</code></td></tr>
+<tr><th scope="row"><code>Argument types do not match</code></th><td>Use <code class="nb">-DiscoveryMode ResourceGraphRest</code></td></tr>
+<tr><th scope="row">O Azure responde que há pedidos demais</th><td>Use <code class="nb">-ThrottleDelayMs 200</code>, ou menos assinaturas por vez</td></tr>
+</tbody>
+</table></div>
+</section>
+<section id="limits" aria-labelledby="limits-title">
+<h2 id="limits-title">Limites</h2>
+<ul>
+<li>Ele lê a configuração, não os logs. Um recurso pode estar configurado e mesmo assim não enviar nada.</li>
+<li>Ele não verifica alertas, grupos de ação ou workbooks.</li>
+<li>Tipos de recurso sem categorias de diagnóstico aparecem como <code class="nb">NotSupportedOrUnknown</code>, e não contam na cobertura.</li>
+<li>Extensões de máquinas não contam como recursos.</li>
+<li>É o retrato de um momento. Para acompanhar mudanças, rode de novo e <a href="#compare">compare</a>.</li>
+</ul>
+</section>
+</div>
+</div>
+</div></div>
+</main>
+<footer>
+<div class="in">
+<p>Código aberto, com a <a href="https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE">licença MIT</a>. Da <a href="https://kutia.io/">Kutia</a>. Sem vínculo com a Microsoft.<br>A ferramenta não tem telemetria.</p>
+<nav aria-label="Projeto">
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md">Versões</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/issues">Relatar um problema</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/SECURITY.md">Segurança</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CONTRIBUTING.md">Contribuir</a>
+</nav>
+</div>
+</footer>
+<script src="../js/copy.js" defer></script>
+<script src="../js/analytics.js" defer></script>
+</body>
+</html>
