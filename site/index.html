@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script src="js/theme.js"></script>
+<title>Azure Observability Report: see what you are not monitoring in Azure</title>
+<meta name="description" content="Free, open source PowerShell script that shows which Azure resources and machines send no logs or metrics, in an offline HTML report. Read-only.">
+<link rel="canonical" href="https://kutiaio.github.io/azure-observability-report/">
+<link rel="alternate" hreflang="en" href="https://kutiaio.github.io/azure-observability-report/">
+<link rel="alternate" hreflang="pt-BR" href="https://kutiaio.github.io/azure-observability-report/pt/">
+<link rel="alternate" hreflang="x-default" href="https://kutiaio.github.io/azure-observability-report/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Azure Observability Report: see what you are not monitoring in Azure">
+<meta property="og:description" content="Free, open source PowerShell script that shows which Azure resources and machines send no logs or metrics, in an offline HTML report. Read-only.">
+<meta property="og:url" content="https://kutiaio.github.io/azure-observability-report/">
+<meta property="og:image" content="https://kutiaio.github.io/azure-observability-report/social.png">
+<meta property="og:image:alt" content="Azure Observability Report: See what you are not monitoring in Azure">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="in">
+<a class="logo" href="./"><img src="favicon.svg" alt="" width="32" height="32"><span>Azure Observability Report <small>by Kutia</small></span></a>
+<nav aria-label="Main">
+<a href="report.html">The report</a>
+<a href="guide.html">Guide</a>
+<a href="sample/">Sample</a>
+<a href="https://github.com/KutiaIO/azure-observability-report">GitHub</a>
+<a href="pt/" lang="pt-BR" hreflang="pt-BR">Português</a>
+</nav>
+<button class="theme" type="button">
+<span class="on-light"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z"/></svg><span class="sr">Switch to the dark theme</span></span>
+<span class="on-dark"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.3 4.3l1.1 1.1M14.6 14.6l1.1 1.1M4.3 15.7l1.1-1.1M14.6 5.4l1.1-1.1"/></svg><span class="sr">Switch to the light theme</span></span>
+</button>
+</div>
+</header>
+<main id="main">
+<div class="hero"><div class="in">
+<div class="words">
+<h1>See what you are not monitoring in&nbsp;Azure</h1>
+<p>One PowerShell script finds the resources that send no logs and the machines without an agent, and writes a report that opens from disk.</p>
+<div class="go">
+<a class="btn" href="guide.html#install">Install</a>
+<a class="btn alt" href="sample/">Open the sample report</a>
+</div>
+</div>
+<a class="shot" href="sample/"><img src="img/overview.webp" alt="The overview page of the report: coverage of diagnostic settings, of the Azure Monitor Agent and of data collection rules" width="1440" height="900"><span class="status"><span>Sample report</span><span>Open it</span></span></a>
+<p class="cap" style="margin-top:-18px">Made-up data, from the real tool.</p>
+</div></div>
+
+<section class="band" aria-labelledby="safe">
+<div class="in">
+<h2 id="safe">Safe to run in production</h2>
+<ul class="facts" style="margin-top:28px">
+<li><strong>Read-only</strong>It lists and queries. It never creates or changes a setting in Azure.</li>
+<li><strong>Your access</strong>It uses the session of <code class="nb">Connect-AzAccount</code>, and <a href="guide.html#permissions">the Reader role</a>.</li>
+<li><strong>Stays with you</strong>No telemetry and no upload. The report is a folder on your machine.</li>
+<li><strong>One script</strong>Nothing is installed in Azure. The report opens without a server.</li>
+</ul>
+</div>
+</section>
+
+<section class="band mist" aria-labelledby="questions">
+<div class="in">
+<h2 id="questions">Questions it answers</h2>
+<ul class="rules">
+<li><a href="report.html#resources"><strong>What sends no logs?</strong><span>Every resource, and whether it has a diagnostic setting.</span></a></li>
+<li><a href="report.html#categories"><strong>Which logs are missing?</strong><span>The categories that each resource supports, and the ones that are on.</span></a></li>
+<li><a href="report.html#diagnostics"><strong>Where do the logs go?</strong><span>Log Analytics, storage, Event Hubs or a partner.</span></a></li>
+<li><a href="report.html#machines"><strong>Which machines have no agent?</strong><span>Azure and Arc machines, with the current agent, the old one or none.</span></a></li>
+<li><a href="report.html#topology"><strong>Which rules apply to a machine?</strong><span>A map from machines to data collection rules and endpoints.</span></a></li>
+<li><a href="report.html#stores"><strong>How long is the data kept?</strong><span>Retention of each workspace and, if you ask, of each table.</span></a></li>
+</ul>
+</div>
+</section>
+
+<section class="band" aria-labelledby="look">
+<div class="in">
+<h2 id="look">An agent alone collects nothing</h2>
+<p class="lead">A machine can have the Azure Monitor Agent and still send no data, because no data collection rule is linked to it. The report shows both, side by side.</p>
+<div class="shots">
+<figure><a class="shot" href="sample/topology.html"><img src="img/topology.webp" alt="Map with machines on the left, linked to data collection rules and endpoints on the right" width="1440" height="900" loading="lazy"></a><figcaption><strong>Topology.</strong> Machines, their data collection rules and their endpoints.</figcaption></figure>
+<figure><a class="shot" href="sample/vms.html"><img src="img/machines.webp" alt="Table of machines with the agent, the rule and the endpoint of each one" width="1440" height="900" loading="lazy"></a><figcaption><strong>Machines.</strong> The agent, the rules and the old agents of each one.</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section class="band mist" aria-labelledby="start">
+<div class="in split">
+<div>
+<h2 id="start">Try it without Azure</h2>
+<p class="lead"><code class="nb">-SampleData</code> writes a full report from made-up data. It needs only PowerShell 7.</p>
+<p class="lead">Then sign in, and start with one subscription.</p>
+<p style="margin-top:18px"><a href="guide.html">Read the guide</a></p>
+</div>
+<div class="code"><pre tabindex="0"><code>./Invoke-AzObservabilityReport.ps1 -SampleData -OpenReport
+
+Connect-AzAccount
+./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking'</code></pre></div>
+</div>
+</section>
+
+<section class="band" aria-labelledby="which">
+<div class="in">
+<h2 id="which">Which Azure report do you need?</h2>
+<div style="margin-top:28px">
+<div class="scroll box"><table class="stack">
+<thead><tr><th scope="col">You want to</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><th scope="row">Audit monitoring in depth, log category by log category</th><td>Azure Observability Report, this one</td></tr>
+<tr><th scope="row">Document or review a whole environment</th><td><a href="https://kutiaio.github.io/azure-estate-report/">Azure Estate Report</a></td></tr>
+<tr><th scope="row">Get the raw data as CSV and JSON</th><td>Azure Observability Report</td></tr>
+<tr><th scope="row">Hand over Excel and PDF files</th><td><a href="https://kutiaio.github.io/azure-estate-report/">Azure Estate Report</a></td></tr>
+</tbody>
+</table></div>
+</div>
+</div>
+</section>
+</main>
+<footer>
+<div class="in">
+<p>Open source, under the <a href="https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE">MIT license</a>. By <a href="https://kutia.io/en/">Kutia</a>. Not affiliated with Microsoft.<br>The tool has no telemetry.</p>
+<nav aria-label="Project">
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md">Changelog</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/issues">Report a problem</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/SECURITY.md">Security</a>
+<a href="https://github.com/KutiaIO/azure-observability-report/blob/main/CONTRIBUTING.md">Contribute</a>
+</nav>
+</div>
+</footer>
+<script src="js/copy.js" defer></script>
+<script src="js/analytics.js" defer></script>
+</body>
+</html>

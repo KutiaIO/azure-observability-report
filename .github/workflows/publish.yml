@@ -1,0 +1,29 @@
+# Publishes the script to the PowerShell Gallery, and creates the tag of the version. Run it by hand from
+# the Actions tab. A version in the Gallery cannot be replaced or deleted.
+name: Publish to the PowerShell Gallery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the script works
+        shell: pwsh
+        run: ./tools/New-SampleReport.ps1 -OutputPath ./sample
+      - name: Publish
+        shell: pwsh
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+        run: |
+          if (-not $env:PSGALLERY_API_KEY) { throw 'Add the PSGALLERY_API_KEY secret to this repository first.' }
+          $version = (Get-PSScriptFileInfo -Path ./Invoke-AzObservabilityReport.ps1).ScriptMetadataComment.Version
+          Publish-PSResource -Path ./Invoke-AzObservabilityReport.ps1 -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
+          git tag "v$version"
+          git push origin "v$version"
