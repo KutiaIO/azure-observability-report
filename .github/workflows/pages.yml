@@ -1,15 +1,13 @@
-# Publishes the site/ folder to https://kutiaio.github.io/azure-observability-report/.
-# The pages are plain HTML. Only the sample report is generated, from made-up data, so that it always
-# matches the code. If the report breaks, this fails and the published site stays as it was.
-name: Publish site
+# The documentation is at https://kutia.io/azure-observability-report/.
+# This publishes the pages in site/, which send the old addresses at https://kutiaio.github.io/azure-observability-report/
+# to the new ones. Links in published packages use the old addresses, so keep these pages.
+name: Publish redirects
 
 on:
   push:
     branches: [main]
     paths:
       - site/**
-      - Invoke-AzObservabilityReport.ps1
-      - tools/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -30,9 +28,6 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - name: Generate the sample report
-        shell: pwsh
-        run: ./tools/New-SampleReport.ps1 -OutputPath site/sample
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

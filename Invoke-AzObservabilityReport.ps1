@@ -14,7 +14,7 @@
 
 .LICENSEURI https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE
 
-.PROJECTURI https://kutiaio.github.io/azure-observability-report/
+.PROJECTURI https://kutia.io/azure-observability-report/
 
 .EXTERNALMODULEDEPENDENCIES Az.Accounts,Az.Monitor,Az.OperationalInsights,Az.ApplicationInsights
 
@@ -114,7 +114,7 @@ https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md
     An object with the paths of the report and the totals.
 
 .LINK
-    https://kutiaio.github.io/azure-observability-report/
+    https://kutia.io/azure-observability-report/
 #>
 
 [CmdletBinding()]
