@@ -1,4 +1,4 @@
-# Recommended execution - v0.3.3
+# Recommended execution
 # Auto mode tries Resource Graph through REST first and falls back to other backends when needed.
 
 $scriptPath = Join-Path $PSScriptRoot "..\Invoke-AzObservabilityReport.ps1"

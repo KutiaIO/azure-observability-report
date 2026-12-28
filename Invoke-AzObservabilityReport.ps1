@@ -1,16 +1,117 @@
+<#PSScriptInfo
+
+.VERSION 0.4.0
+
+.GUID 5f0d7f0e-6a55-4a0e-9c0c-3b1a1f6e2d84
+
+.AUTHOR Henderson Andrade (GitHub: @hendersonandrade) | Henrique Mizael (GitHub: @hmizael)
+
+.COMPANYNAME Kutia
+
+.COPYRIGHT (c) 2026 Kutia. MIT License.
+
+.TAGS Azure AzureMonitor Observability DiagnosticSettings LogAnalytics AzureMonitorAgent DataCollectionRules Report HTML PSEdition_Core Windows Linux MacOS
+
+.LICENSEURI https://github.com/KutiaIO/azure-observability-report/blob/main/LICENSE
+
+.PROJECTURI https://kutiaio.github.io/azure-observability-report/
+
+.EXTERNALMODULEDEPENDENCIES Az.Accounts,Az.Monitor,Az.OperationalInsights,Az.ApplicationInsights
+
+.RELEASENOTES
+https://github.com/KutiaIO/azure-observability-report/blob/main/CHANGELOG.md
+
+#>
+
+#Requires -Version 7.0
+
 <#
 .SYNOPSIS
-    Generates a rich offline HTML report for Azure observability coverage.
+    Shows what you are not monitoring in Azure, in an HTML report that opens offline.
 
 .DESCRIPTION
-    Inventory Azure resources, Diagnostic Settings, Log Analytics Workspaces, Application Insights,
-    Data Collection Rules, Data Collection Rule Associations, VM/Arc monitoring agents, and generate
-    a navigable HTML report with local filters and raw data exports.
+    Reads the resources, diagnostic settings, Log Analytics workspaces, Application Insights resources, data
+    collection rules and monitoring agents of your Azure subscriptions, and writes an HTML report with filters,
+    plus the raw data in CSV and JSON. It only reads: it never creates or changes a setting in Azure.
 
-.NOTES
-    Author: Kutia (Henderson Andrade and Henrique Mizael)
-    Version: 0.3.3
-    Mode: Read-only inventory/report.
+    It needs PowerShell 7, the modules Az.Accounts, Az.Monitor, Az.OperationalInsights and
+    Az.ApplicationInsights, and the Reader role. Sign in with Connect-AzAccount first.
+
+.PARAMETER OutputPath
+    Folder for the report. It is created if it does not exist.
+
+.PARAMETER SubscriptionId
+    Only these subscriptions, by ID. Without it, the script reads all the enabled ones.
+
+.PARAMETER TestSubscription
+    Only one subscription, by ID or by a part of the name. Use it to try the script.
+
+.PARAMETER ExcludeSubscriptionNameContains
+    Leave out the subscriptions with one of these texts in the name. Pass @() to leave out none.
+
+.PARAMETER IncludeResourceType
+    Only these resource types, such as microsoft.keyvault/vaults.
+
+.PARAMETER ExcludeResourceType
+    Leave out these resource types.
+
+.PARAMETER SkipDiagnosticCategories
+    Do not read which log categories each resource supports. Faster, but the coverage is no longer useful.
+
+.PARAMETER SkipDiagnosticSettings
+    Do not read the diagnostic settings.
+
+.PARAMETER IncludeWorkspaceTables
+    Also read the plan and the retention of each Log Analytics table.
+
+.PARAMETER DeepDcrAssociationScan
+    Read the data collection rules of each machine, even with -SkipMachineDcrAssociationScan.
+
+.PARAMETER SkipMachineDcrAssociationScan
+    Do not read the data collection rules of each machine. Faster, but most of those links are missing.
+
+.PARAMETER AzGraphPageSize
+    Resources in each page of Azure Resource Graph.
+
+.PARAMETER DiscoveryMode
+    How to list the resources. Auto tries Azure Resource Graph first, and then the slower ways.
+
+.PARAMETER ShowAzBreakingChangeWarnings
+    Show the warnings of the Az modules about future changes.
+
+.PARAMETER ThrottleDelayMs
+    Wait this long, in milliseconds, between the requests about resources and machines.
+
+.PARAMETER CompareWith
+    Folder of an earlier report. The Changes page then shows what is different since that report.
+
+.PARAMETER Anonymize
+    Replace names, IDs and addresses with labels such as resource-12, in the pages and in the raw data.
+    Types, regions, log categories and counts stay. Read the result before you share it.
+
+.PARAMETER SampleData
+    Use made-up data. It does not connect to Azure and does not need the Az modules.
+
+.PARAMETER OpenReport
+    Open the report in the browser at the end.
+
+.EXAMPLE
+    ./Invoke-AzObservabilityReport.ps1 -TestSubscription 'Networking' -OpenReport
+
+    Reads one subscription and opens the report.
+
+.EXAMPLE
+    ./Invoke-AzObservabilityReport.ps1 -OutputPath ./june -CompareWith ./may
+
+    Reads all the subscriptions, and shows what changed since the report in ./may.
+
+.EXAMPLE
+    ./Invoke-AzObservabilityReport.ps1 -SampleData -OpenReport
+
+    Shows what the report looks like, without Azure.
+
+.OUTPUTS
+    An object with the paths of the report and the totals.
 
 .LINK
     https://kutiaio.github.io/azure-observability-report/
@@ -24,9 +125,6 @@ param(
     [Parameter(Mandatory = $false)]
     [string[]]$SubscriptionId,
 
-    # Temporary acceleration parameter for validation cycles.
-    # Accepts either an exact subscription id or a case-insensitive substring of the subscription name.
-    # Example: -TestSubscription "Networking" or -TestSubscription "00000000-0000-0000-0000-000000000000"
     [Parameter(Mandatory = $false)]
     [string]$TestSubscription,
 
@@ -72,17 +170,28 @@ param(
     [int]$ThrottleDelayMs = 0,
 
     [Parameter(Mandatory = $false)]
+    [string]$CompareWith,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Anonymize,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$SampleData,
+
+    [Parameter(Mandatory = $false)]
     [switch]$OpenReport
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$script:reportVersion = "0.4.0"
 
 # Runtime cache used by the AzResource discovery backend.
 # This avoids repeatedly calling ARM when Resource Graph is unavailable or incompatible.
 $script:AzResourceInventoryCache = @{}
 $script:AzResourceFallbackNoticeShown = $false
 $script:ResourceGraphRestNoticeShown = $false
+$script:armBatchFailures = 0
 
 #region Helpers
 function Write-Log {
@@ -818,7 +927,7 @@ function Invoke-ArgQuery {
     [string[]]$normalizedSubscriptionIds = Normalize-SubscriptionIds -SubscriptionIds $SubscriptionIds
 
     if ($normalizedSubscriptionIds.Count -eq 0) {
-        throw "Invoke-ArgQuery recebeu uma lista vazia de subscriptions. Verifique os filtros de subscription."
+        throw "No subscription to query. Check the options that filter subscriptions."
     }
 
     if ($DiscoveryMode -eq "AzResource") {
@@ -834,7 +943,7 @@ function Invoke-ArgQuery {
             if ($DiscoveryMode -eq "ResourceGraphRest") {
                 throw "Failed to run Azure Resource Graph through REST. Original error: $restError"
             }
-            Write-Log "Azure Resource Graph REST falhou. Tentando Search-AzGraph cmdlet. Erro: $restError" "WARN"
+            Write-Log "Azure Resource Graph REST failed. Trying the Search-AzGraph cmdlet. Error: $restError" "WARN"
         }
     }
 
@@ -856,6 +965,47 @@ function Invoke-ArgQuery {
     }
 
     return @(Invoke-AzResourceFallbackQuery -Query $Query -SubscriptionIds $normalizedSubscriptionIds)
+}
+
+function Get-ArmBatchResult {
+    # Reads Azure Resource Manager addresses, 20 in each request. The result has an entry for each address,
+    # with Items or Error. An address without an entry could not be read this way, for example because Azure
+    # asked to slow down: read it with the Az command, which waits and tries again.
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Path)
+
+    $result = @{}
+    for ($i = 0; $i -lt $Path.Count -and $script:armBatchFailures -lt 3; $i += 20) {
+        $chunk = @($Path[$i..([math]::Min($i + 19, $Path.Count - 1))])
+        $requests = @(for ($n = 0; $n -lt $chunk.Count; $n++) {
+            @{ httpMethod = "GET"; name = "$n"; url = ($chunk[$n] -replace " ", "%20" -replace "#", "%23") }
+        })
+        try {
+            $response = Invoke-AzRestMethod -Method POST -Path "/batch?api-version=2020-06-01" -Payload (@{ requests = $requests } | ConvertTo-Json -Depth 5) -ErrorAction Stop
+            if ($response.StatusCode -ne 200) { throw "HTTP $($response.StatusCode)" }
+
+            foreach ($item in @(($response.Content | ConvertFrom-Json -Depth 100).responses)) {
+                $status = [int](Get-ObjValue -Object $item -Names @("httpStatusCode") -Default 0)
+                $content = Get-ObjValue -Object $item -Names @("content")
+                $key = $chunk[[int]$item.name]
+                if ($status -eq 200 -and $content.PSObject.Properties["value"] -and -not (Get-ObjValue -Object $content -Names @("nextLink"))) {
+                    $result[$key] = [pscustomobject]@{ Items = @($content.value | Where-Object { $null -ne $_ }); Error = "" }
+                }
+                elseif ($status -ge 400 -and $status -lt 500 -and $status -notin 408, 429) {
+                    $detail = Get-ObjValue -Object $content -Names @("error") -Default $content
+                    $code = Get-ObjValue -Object $detail -Names @("code") -Default "HTTP $status"
+                    $message = Get-ObjValue -Object $detail -Names @("message") -Default "Azure refused the request."
+                    $result[$key] = [pscustomobject]@{ Items = @(); Error = "[$code] $message" }
+                }
+            }
+            $script:armBatchFailures = 0
+        }
+        catch {
+            $script:armBatchFailures++
+            Write-Log "A request for $($chunk.Count) items failed. Reading them one by one. Error: $($_.Exception.Message)" "WARN"
+        }
+        if ($ThrottleDelayMs -gt 0) { Start-Sleep -Milliseconds $ThrottleDelayMs }
+    }
+    return $result
 }
 
 function ConvertTo-JsonSafeObject {
@@ -1028,8 +1178,8 @@ function Export-ReportCsv {
                     SubscriptionName = ""
                     ResourceName     = $Name
                     ResourceType     = "csv"
-                    ResourceId       = $Path
-                    Message          = $_.Exception.Message
+                    ResourceId       = Split-Path -Path $Path -Leaf
+                    Message          = $_.Exception.Message.Replace($Path, (Split-Path -Path $Path -Leaf))
                 }) | Out-Null
             }
             catch { }
@@ -1077,6 +1227,262 @@ function New-ParentDirectoryIfNeeded {
 }
 #endregion Helpers
 
+#region Compare
+function Import-EarlierReport {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $file = Join-Path $Path "data/observability-report.json"
+    if (-not (Test-Path -LiteralPath $file)) { throw "No report found in '$Path'. Use the folder that has index.html." }
+    $earlier = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -Depth 100
+    if (-not $earlier.PSObject.Properties["resourcesCoverage"]) { throw "The report in '$Path' is not complete, so it cannot be compared." }
+    if (Get-ObjValue -Object $earlier.metadata -Names @("Anonymized") -Default $false) {
+        throw "The report in '$Path' has no real names, so it cannot be compared. Use the original report."
+    }
+    return $earlier
+}
+
+function Get-ReportTotals {
+    param([Parameter(Mandatory = $true)]$Report)
+
+    $eligible = @($Report.resourcesCoverage | Where-Object { $_.CoverageEligible })
+    $covered = @($eligible | Where-Object { [int]$_.DiagnosticSettingCount -gt 0 })
+    $machines = @($Report.vmAgents | Where-Object { $null -ne $_ })
+    $percent = { param($part, $whole) if ($whole) { [math]::Round($part / $whole * 100, 2) } else { 0 } }
+    [pscustomobject]@{
+        Resources           = @($Report.resourcesCoverage).Count
+        CoveragePercent     = & $percent $covered.Count $eligible.Count
+        WithoutSettings     = $eligible.Count - $covered.Count
+        Machines            = $machines.Count
+        AgentPercent        = & $percent @($machines | Where-Object { $_.HasAMA }).Count $machines.Count
+        RulePercent         = & $percent @($machines | Where-Object { $_.HasDcrAssociation }).Count $machines.Count
+    }
+}
+
+function Compare-Report {
+    param(
+        [Parameter(Mandatory = $true)]$Current,
+        [Parameter(Mandatory = $true)]$Previous
+    )
+
+    $changes = New-Object System.Collections.Generic.List[object]
+    # The property of the ID and of the name in each list, and the properties to compare.
+    $areas = @(
+        @{ Area = "Resource"; List = "resourcesCoverage"; Id = "ResourceId"; Name = "ResourceName"; Whole = $true; Fields = [ordered]@{
+            CoverageStatus = "Diagnostic settings"; MissingLogCategories = "Missing log categories"; DestinationNames = "Destinations" } }
+        @{ Area = "Machine"; List = "vmAgents"; Id = "Id"; Name = "Name"; Whole = $false; Fields = [ordered]@{
+            HasAMA = "Azure Monitor Agent"; LegacyAgents = "Old agents"; DcrNames = "Data collection rules"; DceNames = "Data collection endpoints" } }
+        @{ Area = "Data collection rule"; List = "dcrs"; Id = "Id"; Name = "Name"; Whole = $false; Fields = [ordered]@{
+            DataFlowSummary = "Data flows"; DestinationSummary = "Kinds of destination" } }
+        @{ Area = "Workspace"; List = "workspaces"; Id = "Id"; Name = "Name"; Whole = $false; Fields = [ordered]@{
+            Sku = "Price tier"; RetentionInDays = "Retention in days"; DailyQuotaGb = "Daily cap in GB"
+            PublicNetworkAccessForIngestion = "Public ingestion"; PublicNetworkAccessForQuery = "Public queries" } }
+    )
+    $show = { param($value) if ($value -is [bool]) { if ($value) { "Yes" } else { "No" } } else { ConvertTo-FlatString $value } }
+
+    foreach ($area in $areas) {
+        $before = @{}
+        foreach ($item in @($Previous.($area.List))) { if ($null -ne $item) { $before[([string]$item.($area.Id)).ToLowerInvariant()] = $item } }
+        $add = {
+            param($Change, $Item, $Field, $Setting, $Old, $New)
+            $changes.Add([pscustomobject]@{
+                Change = $Change; Area = $area.Area; SubscriptionName = [string]$Item.SubscriptionName; ResourceGroup = [string]$Item.ResourceGroup
+                ResourceName = [string]$Item.($area.Name); ResourceType = Get-TypeFromResourceId ([string]$Item.($area.Id))
+                Setting = $Setting; Before = $Old; After = $New; Field = $Field; ResourceId = [string]$Item.($area.Id)
+            })
+        }
+        foreach ($item in @($Current.($area.List))) {
+            if ($null -eq $item) { continue }
+            $key = ([string]$item.($area.Id)).ToLowerInvariant()
+            $old = $before[$key]
+            $before.Remove($key)
+            if ($null -eq $old) {
+                if ($area.Whole) { & $add "Added" $item "CoverageStatus" "Diagnostic settings" "" $item.CoverageStatus }
+                continue
+            }
+            foreach ($field in $area.Fields.Keys) {
+                $oldValue = & $show (Get-ObjValue -Object $old -Names @($field) -Default "")
+                $newValue = & $show (Get-ObjValue -Object $item -Names @($field) -Default "")
+                if ($oldValue -cne $newValue) { & $add "Changed" $item $field $area.Fields[$field] $oldValue $newValue }
+            }
+        }
+        if ($area.Whole) {
+            foreach ($item in $before.Values) { & $add "Removed" $item "CoverageStatus" "Diagnostic settings" $item.CoverageStatus "" }
+        }
+    }
+
+    $subscriptionIds = @($Current.subscriptions | ForEach-Object { $_.Id })
+    $previousIds = @($Previous.subscriptions | ForEach-Object { $_.Id })
+    [pscustomobject]@{
+        PreviousGeneratedAt = [string]$Previous.metadata.GeneratedAtLocal
+        SameSubscriptions   = @($subscriptionIds | Where-Object { $_ -notin $previousIds }).Count + @($previousIds | Where-Object { $_ -notin $subscriptionIds }).Count -eq 0
+        Before              = Get-ReportTotals -Report $Previous
+        After               = Get-ReportTotals -Report $Current
+        Changes             = @($changes | Sort-Object Change, Area, SubscriptionName, ResourceGroup, ResourceName)
+    }
+}
+
+function New-SampleEarlierReport {
+    # An earlier version of the made-up environment, so that the Changes page has something to show.
+    param([Parameter(Mandatory = $true)]$Report)
+
+    $earlier = $Report | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 100
+    $earlier.metadata.GeneratedAtLocal = (Get-Date).AddDays(-30).ToString("yyyy-MM-dd HH:mm:ss zzz")
+    $earlier.resourcesCoverage = @($earlier.resourcesCoverage | Where-Object { $_.ResourceName -notin "kv-partners", "app-webhooks" })
+    foreach ($row in $earlier.resourcesCoverage) {
+        if ($row.ResourceName -in "app-checkout", "sqldb-customers", "aks-prod") {
+            $row.CoverageStatus = "MissingDiagnosticSettings"; $row.DiagnosticSettingCount = 0; $row.DestinationNames = ""
+        }
+    }
+    $removed = $earlier.resourcesCoverage | Where-Object ResourceName -EQ "app-demo1" | ConvertTo-Json | ConvertFrom-Json
+    $removed.ResourceName = "app-demo0"
+    $removed.ResourceId = $removed.ResourceId -replace "app-demo1", "app-demo0"
+    $earlier.resourcesCoverage += $removed
+    foreach ($row in $earlier.vmAgents) {
+        if ($row.Name -like "vm-sql-*") { $row.HasAMA = $false; $row.HasDcrAssociation = $false; $row.LegacyAgents = "MicrosoftMonitoringAgent"; $row.DcrNames = "" }
+    }
+    foreach ($row in $earlier.workspaces) { if ($row.Name -eq "log-contoso-security") { $row.RetentionInDays = "90" } }
+    return $earlier
+}
+#endregion Compare
+
+#region Anonymize
+# Replaces what identifies the environment with labels such as subscription-1 or resource-12. The same value
+# always gets the same label, so the pages still connect. A text stays only if its property is in one of these
+# lists: a property that is new to the report is hidden until someone adds it here.
+
+# Properties with values that Azure or this script define.
+$script:safeProperties = @(
+    "GeneratedAtLocal", "StartedAtLocal", "PreviousGeneratedAt", "PowerShell", "Version", "State", "Stage"
+    "ResourceType", "TargetResourceType", "Location", "Kind", "OsType", "Sku", "Plan", "CoverageStatus", "AssociationKind"
+    "EnabledLogCategories", "EnabledLogCategoryGroups", "EnabledMetricCategories", "MissingLogCategories", "CategoryType", "CategoryName", "EnabledBy"
+    "DestinationType", "DestinationTypes", "DestinationSummary", "LogAnalyticsDestinationType", "AmaPublishers", "AmaProvisioning"
+    "RetentionInDays", "TotalRetentionInDays", "ArchiveRetentionInDays", "DailyQuotaGb", "PublicNetworkAccessForIngestion", "PublicNetworkAccessForQuery"
+    "ApplicationType", "IngestionMode", "Change", "Area", "Setting", "Field", "HasAMA"
+)
+# Text of Azure that can mention a resource. The names found in the rest of the report are replaced in it.
+$script:textProperties = @("Message", "CategoryCollectionError", "SettingCollectionError")
+$script:removedProperties = @("Host", "Parameters", "PropertiesJson")
+# Names that Azure gives to extensions, associations and tables. The same properties can also have names that people chose.
+$script:knownNames = @(
+    "AzureMonitorWindowsAgent", "AzureMonitorLinuxAgent", "MicrosoftMonitoringAgent", "OmsAgentForLinux", "DependencyAgentWindows", "DependencyAgentLinux"
+    "MDE.Windows", "MDE.Linux", "AzurePolicyforWindows", "AzurePolicyforLinux", "AADSSHLoginForLinux", "AADLoginForWindows", "configurationAccessEndpoint"
+)
+$script:guidPattern = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+function Get-Label {
+    param([hashtable]$State, [string]$Value, [string]$Prefix)
+    $key = $Value.ToLowerInvariant()
+    if (-not $State.Labels.ContainsKey($key)) {
+        $number = 1 + $(if ($State.Counters.ContainsKey($Prefix)) { $State.Counters[$Prefix] } else { 0 })
+        $State.Counters[$Prefix] = $number
+        $State.Labels[$key] = if ($Prefix -eq "guid") { "00000000-0000-0000-0000-{0:d12}" -f $number } else { "$Prefix-$number" }
+    }
+    return $State.Labels[$key]
+}
+
+function ConvertTo-AnonymousId {
+    param([hashtable]$State, [string]$Id)
+    $parts = $Id -split "/"
+    $previous = ""
+    $position = -1      # After "providers": 0 is the namespace, then type, name, type, name
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        $part = $parts[$i]
+        if (-not $part) { continue }
+        if ($part -eq "providers") { $position = 0 }
+        elseif ($position -ge 0) {
+            if (($position -ge 2 -and $position % 2 -eq 0) -or $part -notmatch "^[A-Za-z][A-Za-z0-9.]*$") {
+                if ($part -notin $script:knownNames) { $parts[$i] = Get-Label $State $part "resource" }
+            }
+            $position++
+        }
+        elseif ($previous -eq "subscriptions") { $parts[$i] = Get-Label $State $part "guid" }
+        elseif ($previous -eq "resourceGroups") { $parts[$i] = Get-Label $State $part "group" }
+        elseif ($part -notin "subscriptions", "resourceGroups") { $parts[$i] = Get-Label $State $part "resource" }
+        $previous = $part
+    }
+    return $parts -join "/"
+}
+
+function ConvertTo-AnonymousText {
+    param([hashtable]$State, [string]$Value, [string]$Property, [string]$List)
+
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Property -in $script:textProperties -or $Property -in $script:safeProperties) { return $Value }
+    if ($List -eq "workspaceTables" -and $Property -eq "Name" -and $Value -notmatch "_(CL|SRCH|RST)$") { return $Value }
+    if ($Value -match "^$script:guidPattern$") { return Get-Label $State $Value "guid" }
+    if ($Value -match "^/(subscriptions|providers)/") { return ConvertTo-AnonymousId $State $Value }
+
+    $prefix = switch ($Property) {
+        "SubscriptionName" { "subscription" }
+        "ResourceGroup" { "group" }
+        "Account" { "account" }
+        "Name" { if ($List -eq "subscriptions") { "subscription" } else { "resource" } }
+        default { "resource" }
+    }
+    # Lists such as "rule-a; rule-b", and data flows such as "Microsoft-Perf -> central"
+    $parts = @($Value -split "(; | -> )")
+    for ($i = 0; $i -lt $parts.Count; $i += 2) {
+        if ($parts[$i] -and $parts[$i] -notin $script:knownNames -and $parts[$i] -ne "(subscription)" -and -not ($Property -eq "DataFlowSummary" -and $parts[$i] -like "Microsoft-*")) {
+            $parts[$i] = Get-Label $State $parts[$i] $prefix
+        }
+    }
+    return $parts -join ""
+}
+
+function ConvertTo-AnonymousMessage {
+    param([hashtable]$State, [string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $Value }
+    $text = [regex]::Replace($Value, "(?i)/subscriptions/[^\s'"",;)]+", { param($match) ConvertTo-AnonymousId $State $match.Value })
+    if ($State.Phrases) { $text = $State.Phrases.Replace($text, { param($match) $State.Labels[$match.Value.ToLowerInvariant()] }) }
+    $text = [regex]::Replace($text, "\w[\w.-]*\w", { param($match)
+        $key = $match.Value.ToLowerInvariant()
+        if ($key.Length -ge 4 -and $State.Labels.ContainsKey($key)) { $State.Labels[$key] } else { $match.Value } })
+    $text = [regex]::Replace($text, "[\w.+-]+@[\w-]+(\.[\w-]+)+", "account")
+    $text = [regex]::Replace($text, $script:guidPattern, { param($match)
+        if ($match.Value -in $State.Labels.Values) { $match.Value } else { Get-Label $State $match.Value "guid" } })
+    return [regex]::Replace($text, "\b\d{1,3}(\.\d{1,3}){3}\b", { param($match) Get-Label $State $match.Value "address" })
+}
+
+function ConvertTo-AnonymousNode {
+    param([hashtable]$State, $Node, [string]$Property, [string]$List, [int]$Pass)
+
+    if ($null -eq $Node -or $Node -is [ValueType]) { return $Node }
+    if ($Node -is [string]) {
+        if ($Pass -eq 1) { return ConvertTo-AnonymousText $State $Node $Property $List }
+        if ($Property -in $script:textProperties) { return ConvertTo-AnonymousMessage $State $Node }
+        return $Node
+    }
+    if ($Node -is [pscustomobject]) {
+        $result = [ordered]@{}
+        foreach ($item in $Node.PSObject.Properties) {
+            if ($item.Name -in $script:removedProperties) { continue }
+            $name = $item.Name
+            if ($name -in "Before", "After" -and $item.Value -is [string]) { $name = [string]$Node.Field }
+            $result[$item.Name] = ConvertTo-AnonymousNode $State $item.Value $name $List $Pass
+        }
+        return [pscustomobject]$result
+    }
+    if ($Node -is [System.Collections.IEnumerable]) {
+        $items = New-Object System.Collections.Generic.List[object]
+        foreach ($item in $Node) { $items.Add((ConvertTo-AnonymousNode $State $item $Property $Property $Pass)) }
+        return , $items.ToArray()
+    }
+    return ""
+}
+
+function ConvertTo-AnonymousReport {
+    param([Parameter(Mandatory = $true)]$Report)
+
+    $state = @{ Labels = @{}; Counters = @{}; Phrases = $null }
+    $first = ConvertTo-AnonymousNode $state $Report "" "" 1
+    # Names with spaces need a pattern, with the longest first. The others are looked up word by word.
+    $phrases = @($state.Labels.Keys | Where-Object { $_.Length -ge 4 -and $_ -notmatch "^\w[\w.-]*\w$" } | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) })
+    if ($phrases.Count -gt 0) { $state.Phrases = [regex]::new("(?<![\w-])(" + ($phrases -join "|") + ")(?![\w-])", "IgnoreCase") }
+    $second = ConvertTo-AnonymousNode $state $first "" "" 2
+    $second.metadata | Add-Member -NotePropertyName Anonymized -NotePropertyValue $true
+    return $second
+}
+#endregion Anonymize
+
 #region HTML assets
 function Write-HtmlAssets {
     param(
@@ -1089,575 +1495,173 @@ function Write-HtmlAssets {
     New-DirectoryIfNeeded -Path $DataPath
 
     $css = @'
+/* Colors, fonts and corners of the Kutia design system: Kutia Light and Kutia Dark. */
 :root {
-  --bg: #f5f8fc;
-  --bg-soft: #eef6ff;
-  --surface: rgba(255,255,255,.92);
-  --surface-solid: #ffffff;
-  --surface-2: #f8fbff;
-  --surface-3: #eef6ff;
-  --text: #071a33;
-  --muted: #64748b;
-  --muted-2: #8aa0b8;
-  --line: #dbe7f4;
-  --line-strong: #cbdff3;
-  --accent: #0b74d1;
-  --accent-2: #0e9bd8;
-  --accent-soft: #dff1ff;
-  --good: #16a34a;
-  --warn: #d97706;
-  --bad: #dc2626;
-  --purple: #7c3aed;
-  --cyan: #0891b2;
-  --navy: #061a40;
-  --shadow: 0 24px 70px rgba(8,34,77,.12);
-  --shadow-soft: 0 14px 38px rgba(8,34,77,.08);
-  --radius-xl: 28px;
-  --radius-lg: 22px;
-  --radius: 16px;
-  --sidebar-width: 326px;
-  --font: Inter, Segoe UI, Roboto, Arial, sans-serif;
+  color-scheme: light dark;
+  --bg: light-dark(#f3f6fc, #090f26);
+  --side: light-dark(#e6ecf8, #0f1733);
+  --surface: light-dark(#fff, #111a3a);
+  --surface-2: light-dark(#eaedf4, #1b2443);
+  --text: light-dark(#0b1238, #dce4f7);
+  --muted: light-dark(#536179, #93a1c4);
+  --line: light-dark(#d3d6e1, #292f45);
+  --control: light-dark(#7d8399, #6b7594);
+  --edge: light-dark(#9b9fb2, #5b6480);
+  --accent: light-dark(#0957f5, #4d9dff);
+  --accent-text: light-dark(#063dac, #94c4ff);
+  --good: light-dark(#0b8a6a, #4fd1a5);
+  --warn: light-dark(#b76e00, #f5b53d);
+  --bad: light-dark(#b3261e, #faa3a3);
+  --purple: light-dark(#6b3fd4, #a88dff);
+  --cyan: light-dark(#0b7f95, #4cc9de);
+  --good-text: light-dark(#09623e, #7be2bd);
+  --warn-text: light-dark(#805000, #fcd571);
+  --purple-text: light-dark(#5b2fc4, #c4b0ff);
+  --shadow: 0 1px 2px light-dark(rgb(11 18 56 / .08), transparent), 0 1px 6px light-dark(rgb(11 18 56 / .04), transparent);
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
 }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0;
-  font-family: var(--font);
-  color: var(--text);
-  background:
-    radial-gradient(circle at top left, rgba(11,116,209,.16), transparent 36rem),
-    radial-gradient(circle at top right, rgba(22,163,74,.11), transparent 34rem),
-    linear-gradient(180deg, #f8fbff 0%, #eef4fb 100%);
-  min-height: 100vh;
-}
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(11,116,209,.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(11,116,209,.045) 1px, transparent 1px);
-  background-size: 42px 42px;
-  mask-image: linear-gradient(180deg, rgba(0,0,0,.45), transparent 72%);
-}
-a { color: inherit; }
-button, input, select { font: inherit; }
+body { margin: 0; font: 400 14px/1.5 Poppins, "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg); }
+button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-.layout { display: grid; grid-template-columns: var(--sidebar-width) 1fr; min-height: 100vh; position: relative; }
-.sidebar {
-  background:
-    radial-gradient(circle at 25% 0%, rgba(14,155,216,.34), transparent 16rem),
-    radial-gradient(circle at 100% 18%, rgba(22,163,74,.18), transparent 16rem),
-    linear-gradient(180deg, #071a33 0%, #0b1326 100%);
-  color: #f8fafc;
-  padding: 22px 18px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  overflow: auto;
-  border-right: 1px solid rgba(255,255,255,.10);
-  box-shadow: 16px 0 45px rgba(8,34,77,.16);
-}
-.brand-wrap {
-  display: grid;
-  grid-template-columns: 52px minmax(0,1fr);
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  padding: 10px;
-  border: 1px solid rgba(255,255,255,.12);
-  border-radius: 22px;
-  background: rgba(255,255,255,.07);
-  backdrop-filter: blur(14px);
-}
-.brand-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, #0b74d1, #11a05b);
-  box-shadow: 0 16px 34px rgba(11,116,209,.32);
-  font-size: 24px;
-}
-.brand { font-weight: 900; font-size: 19px; letter-spacing: -.045em; }
-.brand-subtitle { color: #bfdbfe; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
-.brand-sub { color: #cbd5e1; font-size: 12px; line-height: 1.55; margin: 10px 8px 22px; }
-.nav { display: grid; gap: 8px; }
-.nav-category {
-  margin: 18px 8px 6px;
-  color: #93c5fd;
-  font-size: 11px;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: .12em;
-}
-.nav a {
-  text-decoration: none;
-  padding: 11px 12px;
-  border-radius: 15px;
-  color: #cbd5e1;
-  font-size: 13px;
-  font-weight: 760;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  transition: background .18s ease, color .18s ease, transform .18s ease;
-}
-.nav a .nav-icon,
-.nav-icon {
-  width: 27px;
-  height: 27px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: rgba(255,255,255,.09);
-  font-size: 13px;
-  flex: 0 0 27px;
-}
-.nav a:hover,
-.nav a.active {
-  color: #fff;
-  background: rgba(255,255,255,.12);
-  transform: translateX(2px);
-}
-.nav a.active .nav-icon { background: rgba(37,99,235,.65); }
-.nav-group {
-  border: 1px solid rgba(255,255,255,.08);
-  border-radius: 18px;
-  background: rgba(255,255,255,.045);
-  overflow: hidden;
-}
-.nav-group-toggle {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: #e2e8f0;
-  display: grid;
-  grid-template-columns: 27px minmax(0,1fr) auto;
-  gap: 10px;
-  align-items: center;
-  padding: 12px;
-  text-align: left;
-}
-.nav-group-title { display: block; font-weight: 900; font-size: 13px; }
-.nav-group-subtitle { display: block; margin-top: 2px; color: #94a3b8; font-size: 11px; font-weight: 700; }
-.nav-chevron { color: #94a3b8; transition: transform .18s ease; }
-.nav-group.open .nav-chevron { transform: rotate(180deg); }
-.nav-group-items { display: none; padding: 0 8px 8px 49px; }
-.nav-group.open .nav-group-items { display: grid; gap: 3px; }
-.nav-group-items a {
-  padding: 9px 10px;
-  font-size: 12.5px;
-  border-radius: 12px;
-  color: #cbd5e1;
-}
-.nav-group.active,
-.nav-group:has(a.active) {
-  border-color: rgba(37,99,235,.35);
-  background: rgba(37,99,235,.10);
-}
-.nav-group.active .nav-group-toggle,
-.nav-group:has(a.active) .nav-group-toggle { color: #fff; }
-.sidebar-footer {
-  margin-top: 24px;
-  padding: 18px 12px 8px;
-  border-top: 1px solid rgba(255,255,255,.12);
-  color: #94a3b8;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.main {
-  padding: clamp(18px, 3vw, 34px);
-  min-width: 0;
-}
-.header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 20px;
-  margin-bottom: 24px;
-  padding: clamp(18px, 3vw, 26px);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 30px;
-  box-shadow: var(--shadow-soft);
-  backdrop-filter: blur(16px);
-  position: relative;
-  overflow: hidden;
-}
-.header::after {
-  content: "";
-  position: absolute;
-  right: -110px;
-  top: -140px;
-  width: 320px;
-  height: 320px;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(11,116,209,.16), rgba(17,160,91,.10), transparent 70%);
-}
-h1 { font-size: clamp(30px, 4vw, 52px); letter-spacing: -.06em; margin: 0 0 10px; line-height: 1.02; position: relative; z-index: 1; }
-.lead { color: var(--muted); margin: 0; line-height: 1.65; max-width: 1080px; font-size: 15.5px; position: relative; z-index: 1; }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid var(--line);
-  padding: 10px 13px;
-  border-radius: 999px;
-  background: #fff;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-  box-shadow: 0 8px 22px rgba(15,23,42,.06);
-  font-weight: 850;
-  position: relative;
-  z-index: 1;
-}
-.badge::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, var(--accent), var(--good));
-}
-.grid { display: grid; gap: 16px; }
-.grid-2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
-.grid-3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
-.grid-4 { grid-template-columns: repeat(4, minmax(0,1fr)); }
-.card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-soft);
-  padding: 20px;
-  min-width: 0;
-  backdrop-filter: blur(14px);
-  position: relative;
-}
-.card h2 { margin: 0 0 14px; font-size: 19px; letter-spacing: -.035em; }
-.card h3 { margin: 0 0 10px; font-size: 15px; }
-.kpi { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; overflow: hidden; }
-.kpi::after {
-  content: '';
-  position: absolute;
-  right: -24px;
-  bottom: -34px;
-  width: 128px;
-  height: 128px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, rgba(11,116,209,.13), rgba(17,160,91,.10));
-  opacity: .9;
-}
-.kpi .label { color: var(--muted); font-size: 13px; margin-bottom: 10px; font-weight: 800; }
-.kpi .value { font-size: 37px; font-weight: 950; letter-spacing: -.07em; position: relative; z-index: 1; line-height: 1; }
-.kpi .hint { color: var(--muted); font-size: 12px; margin-top: 8px; position: relative; z-index: 1; }
-.dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  display: inline-block;
-  position: relative;
-  z-index: 1;
-  box-shadow: 0 0 0 6px rgba(11,116,209,.10);
-}
-.dot.good { background: var(--good); box-shadow: 0 0 0 6px rgba(22,163,74,.12); }
-.dot.warn { background: var(--warn); box-shadow: 0 0 0 6px rgba(217,119,6,.14); }
-.dot.bad { background: var(--bad); box-shadow: 0 0 0 6px rgba(220,38,38,.12); }
-.dot.info { background: var(--accent); }
-.dot.purple { background: var(--purple); box-shadow: 0 0 0 6px rgba(124,58,237,.12); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.toolbar {
-  display: grid;
-  grid-template-columns: minmax(260px, 1.4fr) repeat(auto-fit, minmax(190px, .8fr));
-  gap: 10px;
-  margin: 14px 0 16px;
-  align-items: start;
-}
-input, select {
-  width: 100%;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #fff;
-  color: var(--text);
-  outline: none;
-}
-input:focus, select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-.multi-select {
-  position: relative;
-  min-width: 190px;
-}
-.multi-button {
-  width: 100%;
-  min-height: 42px;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #fff;
-  color: var(--text);
-  display: grid;
-  grid-template-columns: minmax(0,1fr) auto auto;
-  gap: 8px;
-  align-items: center;
-  text-align: left;
-  box-shadow: 0 4px 14px rgba(15,23,42,.04);
-}
-.multi-button:hover,
-.multi-select.open .multi-button {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-.multi-title {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
-.multi-count {
-  color: var(--primary, #0b74d1);
-  background: var(--accent-soft);
-  border-radius: 999px;
-  padding: 3px 8px;
-  font-size: 11px;
-  font-weight: 950;
-  white-space: nowrap;
-}
-.multi-caret { color: var(--muted); transition: transform .18s ease; }
-.multi-select.open .multi-caret { transform: rotate(180deg); }
-.multi-menu {
-  position: absolute;
-  z-index: 80;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(340px, 90vw);
-  max-height: 380px;
-  display: none;
-  overflow: auto;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: rgba(255,255,255,.98);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(18px);
-}
-.multi-select.open .multi-menu { display: block; }
-.multi-search {
-  height: 38px;
-  margin-bottom: 8px;
-  border-radius: 13px;
-  background: var(--surface-2);
-}
-.multi-options { display: grid; gap: 2px; }
-.multi-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 7px;
-  border-radius: 12px;
-  font-size: 13px;
-  color: var(--text);
-  cursor: pointer;
-}
-.multi-option:hover { background: var(--surface-3); }
-.multi-option input { width: auto; accent-color: var(--accent); }
-.multi-option span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.multi-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-  padding-top: 8px;
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-}
-.multi-actions button {
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--text);
-  border-radius: 12px;
-  padding: 8px;
-  font-size: 12px;
-  font-weight: 850;
-}
-.multi-actions button:hover { border-color: var(--accent); color: var(--accent); }
-.table-count {
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 800;
-}
-.table-wrap {
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: #fff;
-  max-height: 72vh;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
-}
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-th, td { text-align: left; padding: 12px 13px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th {
-  position: sticky;
-  top: 0;
-  background: linear-gradient(180deg, #f8fbff, #eef6ff);
-  z-index: 1;
-  font-size: 11.5px;
-  color: #334155;
-  white-space: nowrap;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  font-weight: 950;
-}
-td { color: #1e293b; }
-tr:nth-child(even) td { background: rgba(248,251,255,.65); }
-tr:hover td { background: #eff6ff; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace; font-size: 12px; }
-.pill {
-  display: inline-flex;
-  padding: 4px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 800;
-  margin: 1px 3px 1px 0;
-  white-space: nowrap;
-  background: #e2e8f0;
-  color: #334155;
-}
-.pill.good { background: #dcfce7; color: #166534; }
-.pill.warn { background: #fef3c7; color: #92400e; }
-.pill.bad { background: #fee2e2; color: #991b1b; }
-.pill.info { background: #dbeafe; color: #1d4ed8; }
-.pill.purple { background: #ede9fe; color: #6d28d9; }
-.bar-list { display: grid; gap: 11px; }
-.bar-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 60px; gap: 12px; align-items: center; }
-.bar-label { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 760; }
-.bar-track { height: 13px; border-radius: 999px; background: #e2e8f0; overflow: hidden; box-shadow: inset 0 1px 3px rgba(15,23,42,.08); }
-.bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--cyan)); box-shadow: 0 6px 14px rgba(11,116,209,.20); }
-.bar-value { font-size: 12px; color: var(--muted); text-align: right; font-weight: 800; }
-.chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
-.chart-card { display: grid; grid-template-columns: 118px 1fr; gap: 18px; align-items: center; }
-.donut {
-  width: 112px;
-  height: 112px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  background: conic-gradient(var(--accent) 0deg, var(--accent) var(--angle), #e2e8f0 var(--angle), #e2e8f0 360deg);
-  position: relative;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 16px 30px rgba(8,34,77,.08);
-}
-.donut.good { background: conic-gradient(var(--good) 0deg, var(--good) var(--angle), #e2e8f0 var(--angle), #e2e8f0 360deg); }
-.donut.warn { background: conic-gradient(var(--warn) 0deg, var(--warn) var(--angle), #e2e8f0 var(--angle), #e2e8f0 360deg); }
-.donut.bad { background: conic-gradient(var(--bad) 0deg, var(--bad) var(--angle), #e2e8f0 var(--angle), #e2e8f0 360deg); }
-.donut::after { content: ''; position: absolute; inset: 13px; border-radius: 999px; background: #fff; }
-.donut span { position: relative; z-index: 1; font-weight: 950; font-size: 22px; letter-spacing: -.055em; }
-.chart-title { font-weight: 900; margin-bottom: 6px; letter-spacing: -.02em; }
-.chart-sub { color: var(--muted); font-size: 12px; line-height: 1.45; }
-.legend { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.legend-item { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; font-weight: 760; }
-.legend-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--accent); display: inline-block; }
-.section { margin-top: 18px; }
-.notice { border: 1px solid #fde68a; background: #fffbeb; color: #78350f; padding: 13px 14px; border-radius: 16px; line-height: 1.5; }
+.layout { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+.sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); }
+.brand-wrap { display: flex; align-items: center; gap: 11px; padding: 18px 16px; }
+.brand-wrap > svg { flex: none; }
+.brand { font-weight: 600; line-height: 1.25; }
+.brand-sub { font-size: 12px; color: var(--muted); }
+.nav-toggle { display: none; margin-left: auto; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.nav-toggle svg { display: block; }
+.nav-category { margin: 16px 16px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.nav a { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-left: 2px solid transparent; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none; }
+.nav a:hover { color: var(--text); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.nav a.active { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 13%, transparent); border-left-color: var(--accent); font-weight: 600; }
+.sidebar-footer { margin-top: auto; padding: 16px; font-size: 12px; color: var(--muted); }
+.sidebar-footer p { margin: 8px 0 0; }
+
+.main { min-width: 0; padding: 26px clamp(16px, 3vw, 34px) 34px; }
+.header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+h1 { margin: 0 0 4px; font-size: 25px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
+.lead { margin: 0; max-width: 78ch; color: var(--muted); }
+.theme-btn { flex: none; display: inline-flex; padding: 8px; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+.theme-btn:hover { background: var(--surface-2); color: var(--text); }
+.on-dark { display: none; }
+@media (prefers-color-scheme: dark) { .on-dark { display: block; } .on-light { display: none; } }
+:root:has(> head > meta[content="light"]) .on-light, :root:has(> head > meta[content="dark"]) .on-dark { display: block; }
+:root:has(> head > meta[content="light"]) .on-dark, :root:has(> head > meta[content="dark"]) .on-light { display: none; }
+
+.grid { display: grid; gap: 14px; }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.section { margin-top: 14px; }
+.card { min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+.card h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600; }
+.kpi { display: flex; justify-content: space-between; gap: 12px; }
+.kpi .label { font-size: 13px; color: var(--muted); }
+.kpi .value { margin-top: 4px; font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
+.kpi .hint { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.dot { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.purple { background: var(--purple); }
 .small { font-size: 12px; color: var(--muted); }
-.footer { margin-top: 30px; color: var(--muted); font-size: 12px; }
+.notice { padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn-text); }
+.footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
 
-.topology-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
-.topology-controls { display: grid; grid-template-columns: 1.2fr repeat(4, minmax(150px, .65fr)); gap: 10px; margin: 14px 0 16px; }
-.topology-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; align-items: center; }
-.topology-actions input[type="checkbox"] { width: auto; margin-right: 6px; }
-.button {
-  border: 1px solid var(--line);
-  background: #fff;
-  color: var(--text);
-  padding: 9px 12px;
-  border-radius: 13px;
-  cursor: pointer;
-  box-shadow: 0 4px 14px rgba(15,23,42,.06);
-  font-weight: 800;
-}
-.button:hover { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-.topology-canvas-wrap {
-  position: relative;
-  overflow: auto;
-  height: 70vh;
-  min-height: 560px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: linear-gradient(90deg, rgba(37,99,235,.07) 0 24%, rgba(124,58,237,.07) 24% 62%, rgba(8,145,178,.07) 62% 100%), #fff;
-}
-.topology-canvas { position: relative; min-width: 1060px; min-height: 560px; }
+input, select { width: 100%; min-height: 38px; padding: 7px 11px; border: 1px solid var(--control); border-radius: 7px; background: var(--surface); }
+input::placeholder { color: var(--muted); opacity: 1; }
+input[type="checkbox"] { width: 16px; min-height: 0; height: 16px; margin: 0; accent-color: var(--accent); }
+.button { padding: 7px 12px; border: 1px solid var(--control); border-radius: 7px; background: var(--surface); font-weight: 500; }
+.button:hover { border-color: var(--accent); color: var(--accent-text); }
+.toolbar { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(auto-fit, minmax(170px, .8fr)); gap: 10px; margin-bottom: 14px; }
+.multi-select { position: relative; min-width: 0; }
+.multi-button { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--control); border-radius: 7px; background: var(--surface); text-align: left; }
+.multi-select.open .multi-button { border-color: var(--accent); }
+.multi-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.multi-count { font-size: 12px; color: var(--muted); }
+.multi-button svg { color: var(--muted); }
+.multi-menu { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: none; width: min(320px, 90vw); max-height: 380px; overflow: auto; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 30px rgb(11 18 56 / .2); }
+.multi-select.open .multi-menu { display: block; }
+.multi-search { margin-bottom: 6px; }
+.multi-option { display: flex; align-items: center; gap: 9px; padding: 7px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.multi-option:hover { background: var(--surface-2); }
+.multi-option span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.multi-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+.table-count { font-size: 12px; color: var(--muted); }
+.table-wrap { max-height: 72vh; margin-top: 8px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+th, td { padding: 9px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.mono { font-family: var(--mono); font-size: 12px; }
+td.short, td .mono { white-space: nowrap; }
+.pill { display: inline-flex; margin: 1px 3px 1px 0; padding: 1px 8px; border-radius: 20px; font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--surface-2); }
+.pill.good { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good-text); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn-text); }
+.pill.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.pill.info { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent-text); }
+.pill.purple { background: color-mix(in srgb, var(--purple) 15%, transparent); color: var(--purple-text); }
+
+.bar-list { display: grid; gap: 10px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) 64px; gap: 12px; align-items: center; font-size: 13px; }
+.bar-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bar-track { height: 8px; border-radius: 4px; background: var(--surface-2); }
+.bar-fill { height: 100%; border-radius: 4px; background: var(--accent); }
+.bar-value { text-align: right; font-weight: 600; white-space: nowrap; }
+.chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.chart-card { display: grid; grid-template-columns: 96px 1fr; gap: 16px; align-items: center; }
+.donut { position: relative; display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; --ring: var(--accent); background: conic-gradient(var(--ring) var(--angle), var(--surface-2) 0); }
+.donut.good { --ring: var(--good); } .donut.warn { --ring: var(--warn); } .donut.bad { --ring: var(--bad); }
+.donut::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: var(--surface); }
+.donut span { position: relative; z-index: 1; font-size: 17px; font-weight: 600; }
+.chart-title { font-weight: 600; }
+.chart-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.chart-card .legend { margin-top: 6px; color: var(--text); font-weight: 500; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-dot { width: 9px; height: 9px; border-radius: 50%; }
+
+.topology-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.topology-controls { display: grid; grid-template-columns: 1.3fr repeat(4, minmax(140px, .65fr)); gap: 10px; }
+.topology-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 12px 0 8px; }
+.topology-actions label { display: inline-flex; align-items: center; gap: 8px; }
+.topology-canvas-wrap { position: relative; height: 70vh; min-height: 520px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.topology-canvas { position: relative; min-width: 1060px; min-height: 518px; }
 .topology-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.topology-edge { fill: none; stroke: #7d91aa; stroke-width: 1.8; opacity: .78; }
+.topology-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
 .topology-edge.dce { stroke: var(--cyan); stroke-dasharray: 7 5; }
-.topology-edge.orphan { stroke: var(--bad); stroke-dasharray: 4 5; }
-.topology-node {
-  position: absolute;
-  width: 235px;
-  min-height: 58px;
-  border: 1px solid var(--line);
-  background: rgba(255,255,255,.97);
-  border-radius: 18px;
-  padding: 10px 11px;
-  box-shadow: 0 12px 28px rgba(15,23,42,.11);
-  cursor: pointer;
-  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease;
-}
-.topology-node:hover, .topology-node.selected { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 18px 40px rgba(37,99,235,.20); }
-.topology-node-title { font-weight: 900; font-size: 13px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topology-node-meta { color: var(--muted); font-size: 11px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topology-node .node-icon { width: 28px; height: 28px; border-radius: 11px; display: inline-grid; place-items: center; margin-right: 7px; color: #fff; font-size: 11px; vertical-align: middle; font-weight: 950; }
-.node-machine .node-icon { background: var(--good); }
-.node-machine.no-ama .node-icon { background: var(--bad); }
-.node-machine.ama-no-dcr .node-icon { background: var(--warn); }
-.node-machine.arc .node-icon { background: #0f766e; }
-.node-dcr .node-icon { background: var(--purple); }
-.node-dce .node-icon { background: var(--cyan); }
-.node-orphan .node-icon { background: var(--bad); }
-.topology-column-label {
-  position: absolute;
-  top: 12px;
-  font-size: 11px;
-  font-weight: 950;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  background: rgba(255,255,255,.92);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 6px 10px;
-}
-.topology-details { position: sticky; top: 24px; }
-.topology-details dl { display: grid; gap: 9px; margin: 0; }
-.topology-details dt { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .07em; font-weight: 950; }
-.topology-details dd { margin: -4px 0 4px; font-size: 13px; overflow-wrap: anywhere; }
-.topology-empty { display: grid; place-items: center; min-height: 360px; color: var(--muted); text-align: center; padding: 40px; }
+.topology-node { position: absolute; width: 235px; min-height: 58px; padding: 9px 11px; text-align: left; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow); }
+.topology-node:hover, .topology-node.selected { border-color: var(--accent); }
+.topology-node.selected { box-shadow: 0 0 0 2px var(--accent); }
+.topology-node-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topology-node-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node-icon { padding: 0 5px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
+.node-machine { border-left-color: var(--good); } .node-machine.ama-no-dcr { border-left-color: var(--warn); } .node-machine.no-ama, .node-orphan { border-left-color: var(--bad); }
+.node-dcr:not(.node-orphan) { border-left-color: var(--purple); } .node-dce { border-left-color: var(--cyan); }
+.topology-column-label { position: absolute; top: 18px; font-size: 13px; font-weight: 600; }
+.topology-details { position: sticky; top: 20px; }
+.topology-details dl { margin: 0; }
+.topology-details dt { font-size: 12px; color: var(--muted); }
+.topology-details dd { margin: 0 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+.topology-empty { display: grid; place-items: center; min-height: 360px; padding: 40px; text-align: center; }
 
-@media (max-width: 1380px) { .topology-layout { grid-template-columns: 1fr; } .topology-details { position: relative; top: auto; } }
-@media (max-width: 1300px) { .chart-grid, .grid-4, .grid-3 { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-@media (max-width: 1150px) {
-  .layout { grid-template-columns: 1fr; }
-  .sidebar { position: relative; height: auto; }
-  .toolbar { grid-template-columns: 1fr 1fr; }
-  .topology-controls { grid-template-columns: 1fr 1fr; }
-  .grid-4, .grid-3, .grid-2, .chart-grid { grid-template-columns: 1fr; }
-  .header { grid-template-columns: 1fr; }
+@media (max-width: 1300px) { .topology-layout, .chart-grid { grid-template-columns: 1fr; } .topology-details { position: static; } .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .grid-2, .topology-controls { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .nav-toggle { display: block; }
+  .sidebar:not(.open) .nav, .sidebar:not(.open) .sidebar-footer { display: none; }
+  .toolbar { grid-template-columns: 1fr; }
+  .grid-4 { grid-template-columns: 1fr; }
 }
-@media (max-width: 680px) {
-  .main { padding: 14px; }
-  .toolbar, .topology-controls { grid-template-columns: 1fr; }
-  .bar-row { grid-template-columns: 1fr; gap: 7px; }
-  .bar-value { text-align: left; }
-  .chart-card { grid-template-columns: 1fr; justify-items: start; }
-  .multi-menu { width: 100%; }
-}
+@media print { .sidebar, .toolbar, .theme-btn { display: none; } .layout { display: block; } .table-wrap { max-height: none; } }
 '@
 
     $js = @'
@@ -1666,6 +1670,11 @@ tr:hover td { background: #eff6ff; }
   const page = document.body.dataset.page || 'overview';
 
   const state = { rows: [], columns: [] };
+  const FILTER_LABELS = {
+    SubscriptionName: 'Subscription', ResourceGroup: 'Resource Group', ResourceType: 'Type', CoverageStatus: 'Status', DestinationTypes: 'Destination',
+    CategoryType: 'Category Type', TargetResourceType: 'Target Type', AssociationKind: 'Kind', DataCollectionRuleName: 'DCR', HasAMA: 'AMA',
+    HasDcrAssociation: 'DCR', HasDceAssociation: 'DCE', WorkspaceName: 'Workspace', Sku: 'SKU', WorkspaceBased: 'Workspace Based'
+  };
 
   function byId(id) { return document.getElementById(id); }
   function val(v) { return v === null || v === undefined || v === '' ? '' : String(v); }
@@ -1686,28 +1695,16 @@ tr:hover td { background: #eff6ff; }
     if (!items.length) return '<span class="small">-</span>';
     return items.slice(0, 14).map(x => pill(x, kind)).join(' ') + (items.length > 14 ? pill(`+${items.length - 14}`, 'info') : '');
   }
-  function initNavGroups() {
-    document.querySelectorAll('[data-nav-toggle]').forEach(button => {
-      if (button.dataset.bound === 'true') return;
-      button.dataset.bound = 'true';
-      button.addEventListener('click', () => {
-        const group = button.closest('.nav-group');
-        if (group) group.classList.toggle('open');
-      });
-    });
-  }
   function setActiveNav() {
-    initNavGroups();
     document.querySelectorAll('.nav a').forEach(a => {
-      const href = a.getAttribute('href') || '';
-      const isActive = href.includes(`${page}.html`) || (page === 'overview' && href.includes('index.html'));
-      if (isActive) {
+      if (a.getAttribute('href') === (page === 'overview' ? 'index.html' : `${page}.html`)) {
         a.classList.add('active');
-        const group = a.closest('.nav-group');
-        if (group) {
-          group.classList.add('active', 'open');
-        }
+        a.setAttribute('aria-current', 'page');
       }
+    });
+    const toggle = document.querySelector('.nav-toggle');
+    toggle.addEventListener('click', () => {
+      toggle.setAttribute('aria-expanded', String(document.querySelector('.sidebar').classList.toggle('open')));
     });
   }
   function summary() {
@@ -1740,7 +1737,7 @@ tr:hover td { background: #eff6ff; }
     const percent = pct(value, total);
     const angle = Math.max(0, Math.min(360, Math.round(percent * 3.6)));
     const kind = healthKind(percent);
-    return `<div class="card chart-card"><div class="donut ${kind}" style="--angle:${angle}deg"><span>${percent}%</span></div><div><div class="chart-title">${htmlEscape(label)}</div><div class="chart-sub">${htmlEscape(subtitle || `${value}/${total}`)}</div><div class="legend"><span class="legend-item"><span class="legend-dot"></span>${htmlEscape(value)} of ${htmlEscape(total)}</span></div></div></div>`;
+    return `<div class="card chart-card"><div class="donut ${kind}" style="--angle:${angle}deg"><span>${percent}%</span></div><div><div class="chart-title">${htmlEscape(label)}</div><div class="chart-sub">${htmlEscape(subtitle || `${value}/${total}`)}</div><div class="legend"><span class="legend-item">${htmlEscape(value)} of ${htmlEscape(total)}</span></div></div></div>`;
   }
   function renderDashboardCharts(container, charts) {
     const wrap = document.createElement('div');
@@ -1751,10 +1748,11 @@ tr:hover td { background: #eff6ff; }
   function normalizeCell(row, col) {
     const raw = typeof col.value === 'function' ? col.value(row) : row[col.field];
     if (col.type === 'bool') return boolPill(raw === true || raw === 'True');
+    if (col.type === 'boolBad') return raw === true || raw === 'True' ? pill('Yes', 'warn') : pill('No');
     if (col.type === 'pills') return splitPills(raw, col.kind);
     if (col.type === 'status') {
       const s = val(raw);
-      const k = /Configured|Full|Enabled|Healthy|Yes/i.test(s) ? 'good' : (/Missing|Disabled|Error|No/i.test(s) ? 'bad' : 'warn');
+      const k = /Missing|Removed|Get|Export/.test(s) ? 'bad' : (/Partial|Changed/.test(s) ? 'warn' : (/Configured|Added|DataCollection/.test(s) ? 'good' : ''));
       return pill(s || '-', k);
     }
     if (col.type === 'mono') return `<span class="mono">${htmlEscape(raw)}</span>`;
@@ -1786,14 +1784,14 @@ tr:hover td { background: #eff6ff; }
       <button class="multi-button" type="button" aria-haspopup="true" aria-expanded="false">
         <span class="multi-title">${safeLabel}</span>
         <span class="multi-count">All</span>
-        <span class="multi-caret">⌄</span>
+        <svg class="icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div class="multi-menu">
-        <input class="multi-search" type="search" placeholder="Search ${safeLabel}..." />
+        <input class="multi-search" type="search" placeholder="Search" aria-label="Search ${safeLabel}" />
         <div class="multi-options">${options || '<div class="small">No values found</div>'}</div>
         <div class="multi-actions">
-          <button type="button" data-multi-action="all">Select all</button>
-          <button type="button" data-multi-action="clear">Clear</button>
+          <button class="button" type="button" data-multi-action="all">Select all</button>
+          <button class="button" type="button" data-multi-action="clear">Clear</button>
         </div>
       </div>
     </div>`;
@@ -1863,16 +1861,16 @@ tr:hover td { background: #eff6ff; }
     const filterFields = options.filterFields || ['SubscriptionName', 'ResourceGroup', 'ResourceType', 'CoverageStatus'];
     const filterControls = filterFields.map(f => {
       const values = uniq((rows || []).flatMap(r => getFilterTokens(r, f)));
-      const label = options.filterLabels && options.filterLabels[f] ? options.filterLabels[f] : f;
+      const label = options.filterLabels && options.filterLabels[f] ? options.filterLabels[f] : (FILTER_LABELS[f] || f);
       return createMultiSelect(f, label, values);
     }).join('');
     container.innerHTML = `
       <div class="toolbar">
-        <input data-search="${id}" placeholder="Search all columns..." />
+        <input data-search="${id}" type="search" placeholder="Search all columns" aria-label="Search all columns" />
         ${filterControls}
       </div>
-      <div class="table-count" id="${id}-count"></div>
-      <div class="table-wrap section"><table id="${id}"><thead><tr>${columns.map(c => `<th>${htmlEscape(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+      <div class="table-count" id="${id}-count" role="status"></div>
+      <div class="table-wrap" tabindex="0"><table id="${id}"><thead><tr>${columns.map(c => `<th>${htmlEscape(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
 
     const draw = () => {
       const q = (container.querySelector(`[data-search="${id}"]`).value || '').toLowerCase();
@@ -1892,8 +1890,8 @@ tr:hover td { background: #eff6ff; }
       const maxRows = options.maxRows || 1500;
       const renderRows = filtered.slice(0, maxRows);
       const tbody = container.querySelector('tbody');
-      tbody.innerHTML = renderRows.map(r => `<tr>${columns.map(c => `<td>${normalizeCell(r, c)}</td>`).join('')}</tr>`).join('');
-      byId(`${id}-count`).textContent = `${filtered.length.toLocaleString('en-US')} filtered records` + (filtered.length > maxRows ? ` | showing the first ${maxRows.toLocaleString('en-US')}` : '');
+      tbody.innerHTML = renderRows.map(r => `<tr>${columns.map(c => `<td${c.type !== 'pills' && val(r[c.field]).length < 40 ? ' class="short"' : ''}>${normalizeCell(r, c)}</td>`).join('')}</tr>`).join('');
+      byId(`${id}-count`).textContent = `${filtered.length.toLocaleString('en-US')} records` + (filtered.length > maxRows ? ` | showing the first ${maxRows.toLocaleString('en-US')}` : '');
     };
     container.querySelector(`[data-search="${id}"]`).addEventListener('input', draw);
     bindMultiSelects(container, draw);
@@ -1907,7 +1905,7 @@ tr:hover td { background: #eff6ff; }
     byId('generated').textContent = data.metadata && data.metadata.GeneratedAtLocal ? data.metadata.GeneratedAtLocal : '';
   }
   function renderOverview() {
-    layout('Azure Observability Coverage', 'Executive view of Diagnostic Settings coverage, collection destinations, workspaces, DCRs, and monitoring agents.');
+    layout('Overview', 'How much of the environment is monitored, and where the gaps are.');
     const s = summary();
     renderKpis(byId('content'), [
       { label: 'Diagnostic Settings Coverage', value: `${pct(s.configured.length, s.eligible.length)}%`, hint: `${s.configured.length}/${s.eligible.length} eligible resources`, kind: pct(s.configured.length, s.eligible.length) >= 90 ? 'good' : 'warn' },
@@ -1937,8 +1935,45 @@ tr:hover td { background: #eff6ff; }
     byId('content').appendChild(destCard);
     renderBars(byId('destbars'), countBy(data.diagnosticDestinations || [], 'DestinationType'), 'count', 'name');
   }
+  function renderChanges() {
+    const c = data.comparison;
+    layout('Changes', c ? `Since the report of ${c.PreviousGeneratedAt}` : 'What was added, removed or changed since an earlier report.');
+    if (!c) {
+      byId('content').innerHTML = '<div class="card"><h2>There is no earlier report to compare with</h2><p>Keep the folder of this report. Next time, run the script with <span class="mono">-CompareWith</span> and that folder.</p></div>';
+      return;
+    }
+    const kpi = (label, field, suffix, moreIsBetter) => {
+      const now = Number(c.After[field]), diff = Math.round((now - Number(c.Before[field])) * 100) / 100;
+      const kind = !diff || moreIsBetter === undefined ? 'info' : ((diff > 0) === moreIsBetter ? 'good' : 'bad');
+      return { label, value: `${now}${suffix}`, hint: diff ? `${diff > 0 ? '+' : '\u2212'}${Math.abs(diff)}${suffix ? ' points' : ''}` : 'No change', kind };
+    };
+    const kpis = document.createElement('div'), table = document.createElement('div');
+    table.className = 'section';
+    byId('content').append(kpis, table);
+    renderKpis(kpis, [
+      kpi('Diagnostic settings coverage', 'CoveragePercent', '%', true),
+      kpi('Resources without settings', 'WithoutSettings', '', false),
+      kpi('Machines with the current agent', 'AgentPercent', '%', true),
+      kpi('Machines with a collection rule', 'RulePercent', '%', true)
+    ]);
+    if (!c.SameSubscriptions) {
+      kpis.insertAdjacentHTML('beforeend', '<div class="notice section">The two reports do not cover the same subscriptions. Resources of a subscription that is only in one of them appear as added or removed.</div>');
+    }
+    renderTable(table, c.Changes || [], [
+      { label: 'Change', field: 'Change', type: 'status' },
+      { label: 'Area', field: 'Area' },
+      { label: 'Name', field: 'ResourceName' },
+      { label: 'What', field: 'Setting' },
+      { label: 'Before', field: 'Before' },
+      { label: 'Now', field: 'After' },
+      { label: 'Subscription', field: 'SubscriptionName' },
+      { label: 'Resource Group', field: 'ResourceGroup' },
+      { label: 'Type', field: 'ResourceType' },
+      { label: 'Resource Id', field: 'ResourceId', type: 'mono' }
+    ], { id: 'changes', filterFields: ['Change', 'Area', 'Setting', 'SubscriptionName'], filterLabels: { Setting: 'What' } });
+  }
   function renderResources() {
-    layout('Resources and coverage', 'Consolidated per-resource table with support status, Diagnostic Settings, destinations, categories, and filters by subscription, resource group, type, and status.');
+    layout('Resources', 'Every resource, and whether it has a diagnostic setting.');
     renderTable(byId('content'), data.resourcesCoverage || [], [
       { label: 'Status', field: 'CoverageStatus', type: 'status' },
       { label: 'Subscription', field: 'SubscriptionName' },
@@ -1954,7 +1989,7 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'resources', filterFields: ['SubscriptionName', 'ResourceGroup', 'ResourceType', 'CoverageStatus'] });
   }
   function renderDiagnostics() {
-    layout('Diagnostic Settings', 'Discovered Diagnostic Settings, enabled categories, metrics, category groups, and configured destinations.');
+    layout('Diagnostic settings', 'Each setting, what it sends and where to.');
     renderTable(byId('content'), data.diagnosticSettings || [], [
       { label: 'Subscription', field: 'SubscriptionName' },
       { label: 'Resource Group', field: 'ResourceGroup' },
@@ -1970,7 +2005,7 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'diagnostics', filterFields: ['SubscriptionName', 'ResourceGroup', 'ResourceType', 'DestinationTypes'] });
   }
   function renderCategories() {
-    layout('Log and metric categories', 'Matrix of resource-supported categories versus categories enabled through Diagnostic Settings.');
+    layout('Log categories', 'The log and metric categories that each resource supports, and the ones that are on.');
     renderTable(byId('content'), data.categoryMatrix || [], [
       { label: 'Enabled', field: 'Enabled', type: 'bool' },
       { label: 'Subscription', field: 'SubscriptionName' },
@@ -1984,7 +2019,7 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'categories', filterFields: ['SubscriptionName', 'ResourceGroup', 'ResourceType', 'CategoryType', 'Enabled'] });
   }
   function renderDcr() {
-    layout('DCR and DCRA', 'Data Collection Rules, endpoints, and associations detected in the environment.');
+    layout('Collection rules', 'Data collection rules (DCR), and the machines and endpoints (DCE) associated with them.');
     const machineCount = (data.vmAgents || []).length;
     const withDcr = (data.vmAgents || []).filter(v => v.HasDcrAssociation === true || v.HasDcrAssociation === 'True').length;
     const withDce = (data.vmAgents || []).filter(v => v.HasDceAssociation === true || v.HasDceAssociation === 'True').length;
@@ -2022,20 +2057,20 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'dcras', filterFields: ['SubscriptionName', 'TargetResourceType', 'AssociationKind', 'DataCollectionRuleName'], maxRows: 1500 });
   }
   function renderVms() {
-    layout('VMs, Arc, and agents', 'Azure Monitor Agent coverage, legacy MMA/OMS agent, and DCR association per machine.');
+    layout('Machines and agents', 'Azure and Arc machines, with the Azure Monitor Agent (AMA), the old agents and the data collection rules (DCR) of each one.');
     const machines = data.vmAgents || [];
     byId('content').innerHTML = '';
     renderDashboardCharts(byId('content'), [
-      renderDonut('AMA installed', machines.filter(v => v.HasAMA === true || v.HasAMA === 'True').length, machines.length, 'AzureMonitorWindowsAgent/AzureMonitorLinuxAgent extension detected'),
-      renderDonut('DCR associated', machines.filter(v => v.HasDcrAssociation === true || v.HasDcrAssociation === 'True').length, machines.length, 'DCRA association with DataCollectionRuleId'),
-      renderDonut('DCE associated', machines.filter(v => v.HasDceAssociation === true || v.HasDceAssociation === 'True').length, machines.length, 'DCRA association with DataCollectionEndpointId')
+      renderDonut('AMA installed', machines.filter(v => v.HasAMA === true || v.HasAMA === 'True').length, machines.length, 'Machines with the Azure Monitor Agent'),
+      renderDonut('DCR associated', machines.filter(v => v.HasDcrAssociation === true || v.HasDcrAssociation === 'True').length, machines.length, 'Machines linked to a data collection rule'),
+      renderDonut('DCE associated', machines.filter(v => v.HasDceAssociation === true || v.HasDceAssociation === 'True').length, machines.length, 'Machines linked to a data collection endpoint')
     ]);
     const tableCard = document.createElement('div');
     tableCard.className = 'card section';
     byId('content').appendChild(tableCard);
     renderTable(tableCard, data.vmAgents || [], [
       { label: 'AMA', field: 'HasAMA', type: 'bool' },
-      { label: 'Legacy MMA/OMS', field: 'HasLegacyAgent', type: 'bool' },
+      { label: 'Old agents', field: 'HasLegacyAgent', type: 'boolBad' },
       { label: 'DCRA', field: 'HasDcrAssociation', type: 'bool' },
       { label: 'DCE', field: 'HasDceAssociation', type: 'bool' },
       { label: 'Subscription', field: 'SubscriptionName' },
@@ -2046,7 +2081,7 @@ tr:hover td { background: #eff6ff; }
       { label: 'Location', field: 'Location' },
       { label: 'AMA Extensions', field: 'AmaExtensions', type: 'pills', kind: 'good' },
       { label: 'AMA State', field: 'AmaProvisioning', type: 'pills', kind: 'info' },
-      { label: 'Legacy Agents', field: 'LegacyAgents', type: 'pills', kind: 'warn' },
+      { label: 'Old Agent Names', field: 'LegacyAgents', type: 'pills', kind: 'warn' },
       { label: 'All Extensions', field: 'Extensions', type: 'pills', kind: 'info' },
       { label: 'DCRs', field: 'DcrNames', type: 'pills', kind: 'purple' },
       { label: 'DCEs', field: 'DceNames', type: 'pills', kind: 'info' },
@@ -2259,7 +2294,7 @@ tr:hover td { background: #eff6ff; }
       const meta = n.kind === 'machine'
         ? `${n.subscription} / ${n.resourceGroup}`
         : `${n.resourceGroup || n.subscription || 'Azure Monitor'}`;
-      return `<div class="topology-node ${cls}" data-node-id="${htmlEscape(n.id)}" style="left:${n.x}px;top:${n.y}px" title="${htmlEscape(n.resourceId)}"><div class="topology-node-title"><span class="node-icon">${htmlEscape(icon)}</span>${htmlEscape(n.label)}</div><div class="topology-node-meta">${htmlEscape(meta)}</div></div>`;
+      return `<button type="button" class="topology-node ${cls}" data-node-id="${htmlEscape(n.id)}" style="left:${n.x}px;top:${n.y}px" title="${htmlEscape(n.resourceId)}"><span class="topology-node-title"><span class="node-icon">${htmlEscape(icon)}</span>${htmlEscape(n.label)}</span><span class="topology-node-meta">${htmlEscape(meta)}</span></button>`;
     }).join('');
     canvas.innerHTML = `
       <div class="topology-column-label" style="left:${col.machine}px">VMs / Arc Machines</div>
@@ -2278,7 +2313,7 @@ tr:hover td { background: #eff6ff; }
     renderNodeDetails(null);
   }
   function renderTopology() {
-    layout('DCR Association Topology', 'Interactive topology showing Azure VM and Arc machine associations with Data Collection Rules and Data Collection Endpoints. Use it to identify machines without AMA, machines without DCR association, and DCRs with many linked machines.');
+    layout('Topology', 'From each machine to its data collection rules (DCR) and endpoints (DCE). Select an item to see its details.');
     const model = getTopologyModel();
     byId('content').innerHTML = `
       <div class="grid grid-4">
@@ -2290,15 +2325,15 @@ tr:hover td { background: #eff6ff; }
       <div class="card section">
         <h2>Topology filters</h2>
         <div class="topology-controls">
-          <input id="topologySearch" placeholder="Search VM, DCR, DCE, subscription, resource group..." />
-          <select id="topologySubscription">${optionList(model.machines.map(m => m.subscription), 'Subscription')}</select>
-          <select id="topologyResourceGroup">${optionList(model.machines.map(m => m.resourceGroup), 'Resource Group')}</select>
-          <select id="topologyKind"><option value="">Machine Type: All</option><option value="vm">Azure VM only</option><option value="arc">Azure Arc only</option></select>
-          <select id="topologyStatus"><option value="">Status: All</option><option value="ama-dcr">AMA + DCR</option><option value="ama-no-dcr">AMA without DCR</option><option value="no-ama">No AMA</option></select>
+          <input id="topologySearch" type="search" placeholder="Search machines and rules" aria-label="Search machines and rules" />
+          <select id="topologySubscription" aria-label="Subscription">${optionList(model.machines.map(m => m.subscription), 'Subscription')}</select>
+          <select id="topologyResourceGroup" aria-label="Resource group">${optionList(model.machines.map(m => m.resourceGroup), 'Resource Group')}</select>
+          <select id="topologyKind" aria-label="Machine type"><option value="">Machine Type: All</option><option value="vm">Azure VM only</option><option value="arc">Azure Arc only</option></select>
+          <select id="topologyStatus" aria-label="Status"><option value="">Status: All</option><option value="ama-dcr">AMA + DCR</option><option value="ama-no-dcr">AMA without DCR</option><option value="no-ama">No AMA</option></select>
         </div>
         <div class="topology-actions">
           <label class="small"><input id="topologyIncludeOrphans" type="checkbox" /> Include DCRs without machines in current filter</label>
-          <button class="button" id="topologyFit">Fit to top-left</button>
+          <button class="button" type="button" id="topologyFit">Back to the start</button>
         </div>
         <div class="small" id="topologyCount"></div>
       </div>
@@ -2330,7 +2365,7 @@ tr:hover td { background: #eff6ff; }
   }
 
   function renderWorkspaces() {
-    layout('Log Analytics Workspaces', 'Workspace settings, SKU, retention, public network access, and table-level retention when collected.');
+    layout('Log Analytics', 'Workspaces, with price tier, retention and public access.');
     byId('content').innerHTML = '<div class="card"><h2>Workspaces</h2><div id="workspaceTable"></div></div><div class="card section"><h2>Log Analytics Tables</h2><div id="workspaceTables"></div></div>';
     renderTable(byId('workspaceTable'), data.workspaces || [], [
       { label: 'Subscription', field: 'SubscriptionName' },
@@ -2355,7 +2390,7 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'tables', filterFields: ['SubscriptionName', 'WorkspaceName', 'Plan'], maxRows: 2000 });
   }
   function renderAppInsights() {
-    layout('Application Insights', 'Application Insights resources, type, ingestion mode, retention, and Log Analytics Workspace linkage.');
+    layout('Application Insights', 'Resources, and the workspace of each one.');
     renderTable(byId('content'), data.appInsights || [], [
       { label: 'Subscription', field: 'SubscriptionName' },
       { label: 'Resource Group', field: 'ResourceGroup' },
@@ -2370,7 +2405,7 @@ tr:hover td { background: #eff6ff; }
     ], { id: 'appinsights', filterFields: ['SubscriptionName', 'ResourceGroup', 'Location', 'WorkspaceBased'] });
   }
   function renderErrors() {
-    layout('Collection errors and limitations', 'Failures captured during execution. Use this page to identify missing permissions, throttling, or resource providers that do not expose Diagnostic Settings.');
+    layout('Errors', 'What could not be read, and why. A missing permission looks like a gap in the other pages.');
     renderTable(byId('content'), data.errors || [], [
       { label: 'Stage', field: 'Stage', type: 'status' },
       { label: 'Subscription', field: 'SubscriptionName' },
@@ -2383,6 +2418,7 @@ tr:hover td { background: #eff6ff; }
 
   const renderers = {
     overview: renderOverview,
+    changes: renderChanges,
     resources: renderResources,
     diagnostics: renderDiagnostics,
     categories: renderCategories,
@@ -2397,6 +2433,22 @@ tr:hover td { background: #eff6ff; }
 })();
 '@
 
+    $themeJs = @'
+(function () {
+  var KEY = 'azure-observability-report.theme', meta = document.querySelector('meta[name="color-scheme"]'), system = matchMedia('(prefers-color-scheme: dark)');
+  function apply(choice) { meta.content = choice === 'light' || choice === 'dark' ? choice : 'light dark'; }
+  try { apply(localStorage.getItem(KEY)); } catch (e) {}
+  document.addEventListener('click', function (event) {
+    if (!event.target.closest('.theme-btn')) return;
+    var preferred = system.matches ? 'dark' : 'light', current = meta.content === 'light dark' ? preferred : meta.content;
+    var next = current === 'dark' ? 'light' : 'dark', choice = next === preferred ? '' : next;
+    apply(choice);
+    try { localStorage.setItem(KEY, choice); } catch (e) {}
+  });
+})();
+'@
+
+    $themeJs | Out-File -FilePath (Join-Path $AssetsPath "theme.js") -Encoding utf8
     $css | Out-File -FilePath (Join-Path $AssetsPath "style.css") -Encoding utf8
     $js | Out-File -FilePath (Join-Path $AssetsPath "app.js") -Encoding utf8
 
@@ -2425,82 +2477,57 @@ function New-ReportPage {
         [Parameter(Mandatory = $true)][string]$FileName
     )
 
+    # The icons are from Lucide (https://lucide.dev), Copyright (c) 2026 Lucide Icons and Contributors, ISC license:
+    # permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby
+    # granted, provided that the above copyright notice and this permission notice appear in all copies.
+    # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
     $navHtml = @'
-        <div class="nav-category">Executive</div>
-        <a href="index.html"><span class="nav-icon">⌂</span><span>Overview</span></a>
-
-        <div class="nav-category">Inventory & Coverage</div>
-        <div class="nav-group open" data-nav-group>
-          <button class="nav-group-toggle" type="button" data-nav-toggle>
-            <span class="nav-icon">▦</span>
-            <span><span class="nav-group-title">Resource Coverage</span><span class="nav-group-subtitle">Resources, categories and destinations</span></span>
-            <span class="nav-chevron">⌄</span>
-          </button>
-          <div class="nav-group-items">
-            <a href="resources.html">Resources Coverage</a>
-            <a href="diagnostics.html">Diagnostic Settings</a>
-            <a href="categories.html">Categories Matrix</a>
-          </div>
-        </div>
-
-        <div class="nav-category">Azure Monitor</div>
-        <div class="nav-group open" data-nav-group>
-          <button class="nav-group-toggle" type="button" data-nav-toggle>
-            <span class="nav-icon">⟲</span>
-            <span><span class="nav-group-title">DCR & Agents</span><span class="nav-group-subtitle">AMA, DCR, DCRA and topology</span></span>
-            <span class="nav-chevron">⌄</span>
-          </button>
-          <div class="nav-group-items">
-            <a href="dcr.html">DCR / DCRA</a>
-            <a href="vms.html">VMs / AMA</a>
-            <a href="topology.html">DCR Topology</a>
-          </div>
-        </div>
-
-        <div class="nav-category">Observability Stores</div>
-        <div class="nav-group open" data-nav-group>
-          <button class="nav-group-toggle" type="button" data-nav-toggle>
-            <span class="nav-icon">◌</span>
-            <span><span class="nav-group-title">Telemetry Platforms</span><span class="nav-group-subtitle">Workspaces and Application Insights</span></span>
-            <span class="nav-chevron">⌄</span>
-          </button>
-          <div class="nav-group-items">
-            <a href="workspaces.html">Log Analytics</a>
-            <a href="appinsights.html">Application Insights</a>
-          </div>
-        </div>
-
-        <div class="nav-category">Operations</div>
-        <a href="errors.html"><span class="nav-icon">!</span><span>Errors & Limitations</span></a>
+        <a href="index.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>Overview</a>
+        <a href="changes.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>Changes</a>
+        <div class="nav-category">Resources</div>
+        <a href="resources.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg>Resources</a>
+        <a href="diagnostics.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M11 2v2"/><path d="M5 2v2"/><path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/></svg>Diagnostic settings</a>
+        <a href="categories.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>Log categories</a>
+        <div class="nav-category">Machines</div>
+        <a href="vms.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Machines and agents</a>
+        <a href="dcr.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M18 12a6 6 0 0 0-6-6"/><path d="M2.824 10.459a8 8 0 0 0 10.717 10.717c.558-.276.623-1.012.183-1.452l-9.448-9.448c-.44-.44-1.176-.375-1.452.183"/><path d="M22 12A10 10 0 0 0 12 2"/><path d="m9 15 4-4"/></svg>Collection rules</a>
+        <a href="topology.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>Topology</a>
+        <div class="nav-category">Where the data goes</div>
+        <a href="workspaces.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>Log Analytics</a>
+        <a href="appinsights.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Application Insights</a>
+        <div class="nav-category">Collection</div>
+        <a href="errors.html"><svg class="icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62a10 10 0 1 0 19.02-1.27"/><path d="M16.24 7.76a6 6 0 1 0-8.01 8.91"/><path d="M12 18h.01"/><path d="M17.99 11.66a6 6 0 0 1-2.22 5.01"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></svg>Errors</a>
 '@
 
     $html = @"
 <!doctype html>
-<html lang="en-US">
+<html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Azure Observability Report</title>
-  <link rel="stylesheet" href="assets/style.css" />
+  <script src="assets/theme.js"></script>
+  <link rel="stylesheet" href="assets/style.css">
 </head>
 <body data-page="$Page">
   <div class="layout">
     <aside class="sidebar">
       <div class="brand-wrap">
-        <div class="brand-icon">◈</div>
+        <svg width="34" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#4210c7"/><stop offset=".48" stop-color="#0957f5"/><stop offset="1" stop-color="#008cf5"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><path d="M5.5 16S9.5 9 16 9s10.5 7 10.5 7-4 7-10.5 7S5.5 16 5.5 16z" fill="#fff"/><path d="M10.5 16h2.8l1.7-3.2 2.3 6 1.5-2.8h2.7" fill="none" stroke="#0957f5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <div>
-          <div class="brand">Kutia</div>
-          <div class="brand-subtitle">Azure Observability</div>
+          <div class="brand">Observability Report</div>
+          <div class="brand-sub">for Azure, by Kutia</div>
         </div>
+        <button class="nav-toggle" type="button" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg><span class="sr">Menu</span></button>
       </div>
-      <div class="brand-sub">Modern offline report for Diagnostic Settings, Azure Monitor, DCR, AMA, Log Analytics, and Application Insights.</div>
-      <nav class="nav" aria-label="Report navigation">
-        $navHtml
+      <nav class="nav" aria-label="Pages">
+$navHtml
       </nav>
       <div class="sidebar-footer">
         <div>Generated at</div>
-        <strong id="generated"></strong>
-        <p>Raw files are available in the <span class="mono">data/</span> folder.</p>
+        <div id="generated"></div>
+        <p>The raw data is in the <span class="mono">data</span> folder.</p>
       </div>
     </aside>
     <main class="main">
@@ -2509,10 +2536,10 @@ function New-ReportPage {
           <h1 id="page-title">Azure Observability Report</h1>
           <p class="lead" id="page-lead"></p>
         </div>
-        <span class="badge">Read-only assessment</span>
+        <button class="theme-btn" type="button"><span class="on-light"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg><span class="sr">Switch to the dark theme</span></span><span class="on-dark"><svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><span class="sr">Switch to the light theme</span></span></button>
       </div>
       <div id="content"></div>
-      <div class="footer">Generated by Invoke-AzObservabilityReport.ps1</div>
+      <div class="footer">Azure Observability Report $script:reportVersion. Read-only: nothing changed in your environment.</div>
     </main>
   </div>
   <script src="assets/report-data.js"></script>
@@ -2525,8 +2552,212 @@ function New-ReportPage {
 }
 #endregion HTML assets
 
+#region Sample data
+if ($SampleData) {
+    # A made-up environment
+    $DiscoveryMode = 'ResourceGraphRest'
+    $IncludeWorkspaceTables = $true
+    $sampleSubs = [ordered]@{
+        '00000000-0000-0000-0000-000000000001' = 'Contoso Platform'
+        '00000000-0000-0000-0000-000000000002' = 'Contoso Apps Production'
+        '00000000-0000-0000-0000-000000000003' = 'Contoso Data Production'
+        '00000000-0000-0000-0000-000000000004' = 'Contoso Sandbox'
+    }
+    $sampleSubIds = @($sampleSubs.Keys)
+    $sampleTenantId = '00000000-0000-0000-0000-00000000000a'
+    $sampleWorkspace = "/subscriptions/$($sampleSubIds[0])/resourceGroups/rg-monitor/providers/Microsoft.OperationalInsights/workspaces/log-contoso-prod"
+    $sampleArchive = "/subscriptions/$($sampleSubIds[0])/resourceGroups/rg-monitor/providers/Microsoft.Storage/storageAccounts/stcontosoarchive"
+    $sampleEventHub = "/subscriptions/$($sampleSubIds[0])/resourceGroups/rg-monitor/providers/Microsoft.EventHub/namespaces/evh-contoso-siem/authorizationRules/send"
+    $dcrBase = "/subscriptions/$($sampleSubIds[0])/resourceGroups/rg-monitor/providers/Microsoft.Insights/dataCollectionRules"
+    $endpoint = "/subscriptions/$($sampleSubIds[0])/resourceGroups/rg-monitor/providers/Microsoft.Insights/dataCollectionEndpoints/dce-contoso-brazilsouth"
+
+    # Log categories of each type. A type that is not here has metrics only, or nothing.
+    $sampleLogCategories = @{
+        'microsoft.keyvault/vaults'                  = @('AuditEvent', 'AzurePolicyEvaluationDetails')
+        'microsoft.web/sites'                        = @('AppServiceHTTPLogs', 'AppServiceConsoleLogs', 'AppServiceAppLogs', 'AppServiceAuditLogs')
+        'microsoft.sql/servers/databases'            = @('SQLInsights', 'Errors', 'Timeouts', 'Blocks', 'Deadlocks')
+        'microsoft.containerservice/managedclusters' = @('kube-apiserver', 'kube-audit', 'kube-audit-admin', 'guard')
+        'microsoft.network/networksecuritygroups'    = @('NetworkSecurityGroupEvent', 'NetworkSecurityGroupRuleCounter')
+        'microsoft.network/applicationgateways'      = @('ApplicationGatewayAccessLog', 'ApplicationGatewayFirewallLog')
+        'microsoft.eventhub/namespaces'              = @('OperationalLogs', 'RuntimeAuditLogs')
+        'microsoft.operationalinsights/workspaces'   = @('Audit', 'SummaryLogs')
+        'microsoft.resources/subscriptions'          = @('Administrative', 'Security', 'ServiceHealth', 'Alert', 'Policy')
+    }
+    $sampleMetricsOnly = @('microsoft.storage/storageaccounts', 'microsoft.compute/virtualmachines', 'microsoft.network/publicipaddresses', 'microsoft.network/loadbalancers')
+
+    $sampleResources = [System.Collections.Generic.List[object]]::new()
+    function Add-SampleResource([int]$Sub, [string]$Group, [string]$Type, [string]$Name, [string]$Location = 'brazilsouth', $Properties = $null, [string]$Kind = '', $Sku = $null) {
+        $provider, $rest = $Type -split '/', 2
+        $types = $rest -split '/'
+        $names = $Name -split '/'
+        $path = (0..($types.Count - 1) | ForEach-Object { "$($types[$_])/$($names[$_])" }) -join '/'
+        $script:sampleResources.Add([pscustomobject]@{
+            id = "/subscriptions/$($sampleSubIds[$Sub])/resourceGroups/$Group/providers/$provider/$path"
+            name = $names[-1]; type = $Type.ToLowerInvariant(); resourceGroup = $Group; subscriptionId = $sampleSubIds[$Sub]
+            location = $Location; kind = $Kind; properties = $Properties; sku = $Sku
+            osType = if ($Type -eq 'Microsoft.Compute/virtualMachines') { $Properties.os } else { '' }
+            osName = if ($Type -eq 'Microsoft.HybridCompute/machines') { $Properties.os } else { '' }
+            osSku = ''
+        })
+    }
+
+    Add-SampleResource 0 'rg-monitor' 'Microsoft.OperationalInsights/workspaces' 'log-contoso-prod' -Sku @{ name = 'PerGB2018' } -Properties @{ retentionInDays = 90; publicNetworkAccessForIngestion = 'Enabled'; publicNetworkAccessForQuery = 'Enabled' }
+    Add-SampleResource 0 'rg-monitor' 'Microsoft.OperationalInsights/workspaces' 'log-contoso-security' -Sku @{ name = 'PerGB2018' } -Properties @{ retentionInDays = 365; publicNetworkAccessForIngestion = 'Disabled'; publicNetworkAccessForQuery = 'Disabled' }
+    Add-SampleResource 3 'rg-sandbox' 'Microsoft.OperationalInsights/workspaces' 'log-sandbox' -Location 'eastus2' -Sku @{ name = 'PerGB2018' } -Properties @{ retentionInDays = 30; publicNetworkAccessForIngestion = 'Enabled'; publicNetworkAccessForQuery = 'Enabled' }
+    Add-SampleResource 0 'rg-monitor' 'Microsoft.Storage/storageAccounts' 'stcontosoarchive'
+    Add-SampleResource 0 'rg-monitor' 'Microsoft.EventHub/namespaces' 'evh-contoso-siem'
+    Add-SampleResource 0 'rg-hub' 'Microsoft.Network/virtualNetworks' 'vnet-hub'
+    Add-SampleResource 0 'rg-hub' 'Microsoft.Network/applicationGateways' 'agw-public'
+    Add-SampleResource 0 'rg-hub' 'Microsoft.KeyVault/vaults' 'kv-platform'
+    foreach ($n in 'snet-app', 'snet-data', 'snet-mgmt') { Add-SampleResource 0 'rg-hub' 'Microsoft.Network/networkSecurityGroups' "nsg-$n" }
+    foreach ($n in 'agw', 'vpn') { Add-SampleResource 0 'rg-hub' 'Microsoft.Network/publicIPAddresses' "pip-$n" }
+    foreach ($n in 'store', 'checkout', 'catalog', 'account', 'backoffice', 'webhooks') { Add-SampleResource 1 'rg-apps' 'Microsoft.Web/sites' "app-$n" -Kind 'app,linux' }
+    foreach ($n in 'store', 'checkout', 'partners') { Add-SampleResource 1 'rg-apps' 'Microsoft.KeyVault/vaults' "kv-$n" }
+    foreach ($n in 'store', 'checkout', 'catalog') { Add-SampleResource 1 'rg-apps' 'Microsoft.Insights/components' "appi-$n" -Kind 'web' -Properties @{ Application_Type = 'web'; WorkspaceResourceId = $sampleWorkspace; RetentionInDays = 90; IngestionMode = 'LogAnalytics' } }
+    Add-SampleResource 1 'rg-apps' 'Microsoft.Insights/components' 'appi-legacy-crm' -Kind 'web' -Properties @{ Application_Type = 'web'; RetentionInDays = 90; IngestionMode = 'ApplicationInsights' }
+    foreach ($n in 'aks-prod', 'aks-shared') { Add-SampleResource 1 'rg-aks' 'Microsoft.ContainerService/managedClusters' $n }
+    Add-SampleResource 1 'rg-aks' 'Microsoft.Network/loadBalancers' 'lb-aks-prod'
+    foreach ($n in 'assets', 'uploads', 'logs') { Add-SampleResource 1 'rg-apps' 'Microsoft.Storage/storageAccounts' "stcontoso$n" }
+    foreach ($n in 'orders', 'customers', 'catalog', 'billing', 'reporting') { Add-SampleResource 2 'rg-data' 'Microsoft.Sql/servers/databases' "sql-contoso/sqldb-$n" }
+    foreach ($n in 'lake', 'landing') { Add-SampleResource 2 'rg-data' 'Microsoft.Storage/storageAccounts' "stcontoso$n" }
+    Add-SampleResource 2 'rg-data' 'Microsoft.KeyVault/vaults' 'kv-data'
+    foreach ($n in 'demo1', 'demo2') { Add-SampleResource 3 'rg-sandbox' 'Microsoft.Web/sites' "app-$n" -Location 'eastus2' }
+    foreach ($r in 'windows-baseline', 'linux-baseline', 'sql-performance') {
+        $stream = if ($r -eq 'linux-baseline') { 'Microsoft-Syslog' } else { 'Microsoft-Event' }
+        Add-SampleResource 0 'rg-monitor' 'Microsoft.Insights/dataCollectionRules' "dcr-$r" -Properties @{
+            destinations = @{ logAnalytics = @(@{ name = 'central'; workspaceResourceId = $sampleWorkspace }) }
+            dataFlows = @(@{ streams = @($stream, 'Microsoft-Perf'); destinations = @('central') })
+        }
+    }
+
+    # agent: ama, mma (the legacy one) or none. rules: the DCRs associated with the machine.
+    $sampleMachines = @(
+        @{ sub = 0; group = 'rg-hub'; name = 'vm-dc-01'; os = 'Windows'; agent = 'ama'; rules = @('windows-baseline') }
+        @{ sub = 0; group = 'rg-hub'; name = 'vm-dc-02'; os = 'Windows'; agent = 'ama'; rules = @('windows-baseline') }
+        @{ sub = 0; group = 'rg-hub'; name = 'vm-jumpbox'; os = 'Windows'; agent = 'none'; rules = @() }
+        @{ sub = 1; group = 'rg-apps'; name = 'vm-crm-01'; os = 'Windows'; agent = 'mma'; rules = @() }
+        @{ sub = 1; group = 'rg-apps'; name = 'vm-crm-02'; os = 'Windows'; agent = 'mma'; rules = @() }
+        @{ sub = 1; group = 'rg-apps'; name = 'vm-worker-01'; os = 'Linux'; agent = 'ama'; rules = @('linux-baseline') }
+        @{ sub = 1; group = 'rg-apps'; name = 'vm-worker-02'; os = 'Linux'; agent = 'ama'; rules = @('linux-baseline') }
+        @{ sub = 1; group = 'rg-apps'; name = 'vm-worker-03'; os = 'Linux'; agent = 'ama'; rules = @() }
+        @{ sub = 2; group = 'rg-data'; name = 'vm-sql-01'; os = 'Windows'; agent = 'ama'; rules = @('windows-baseline', 'sql-performance') }
+        @{ sub = 2; group = 'rg-data'; name = 'vm-sql-02'; os = 'Windows'; agent = 'ama'; rules = @('windows-baseline', 'sql-performance') }
+        @{ sub = 3; group = 'rg-sandbox'; name = 'vm-lab-01'; os = 'Linux'; agent = 'none'; rules = @() }
+        @{ sub = 2; group = 'rg-arc'; name = 'srv-branch-01'; os = 'linux'; agent = 'ama'; rules = @('linux-baseline'); arc = $true }
+        @{ sub = 2; group = 'rg-arc'; name = 'srv-branch-02'; os = 'windows'; agent = 'none'; rules = @(); arc = $true }
+    )
+    $sampleExtensions = [System.Collections.Generic.List[object]]::new()
+    $sampleAssociations = @{}
+    foreach ($m in $sampleMachines) {
+        $type = if ($m['arc']) { 'Microsoft.HybridCompute/machines' } else { 'Microsoft.Compute/virtualMachines' }
+        Add-SampleResource $m.sub $m.group $type $m.name -Properties @{ os = $m.os }
+        $machineId = $sampleResources[-1].id
+        $extension = switch ($m.agent) {
+            'ama' { @{ type = "AzureMonitor$(if ($m.os -eq 'windows') { 'Windows' } else { 'Linux' })Agent"; publisher = 'Microsoft.Azure.Monitor'; version = '1.0' } }
+            'mma' { @{ type = 'MicrosoftMonitoringAgent'; publisher = 'Microsoft.EnterpriseCloud.Monitoring'; version = '1.0' } }
+        }
+        if ($extension) {
+            $sampleExtensions.Add([pscustomobject]@{
+                id = "$machineId/extensions/$($extension.type)"; name = $extension.type; type = "$($type.ToLowerInvariant())/extensions"
+                resourceGroup = $m.group; subscriptionId = $sampleSubIds[$m.sub]; location = 'brazilsouth'
+                properties = @{ type = $extension.type; publisher = $extension.publisher; typeHandlerVersion = $extension.version; provisioningState = 'Succeeded' }
+            })
+        }
+        $sampleAssociations[$machineId] = @(
+            foreach ($rule in $m.rules) {
+                [pscustomobject]@{ Id = "$machineId/providers/Microsoft.Insights/dataCollectionRuleAssociations/dcra-$rule"; Name = "dcra-$rule"; DataCollectionRuleId = "$dcrBase/dcr-$rule"; DataCollectionEndpointId = '' }
+            }
+            if ($m['arc'] -and $m.rules) {
+                [pscustomobject]@{ Id = "$machineId/providers/Microsoft.Insights/dataCollectionRuleAssociations/configurationAccessEndpoint"; Name = 'configurationAccessEndpoint'; DataCollectionRuleId = ''; DataCollectionEndpointId = $endpoint }
+            }
+        )
+    }
+
+    # Diagnostic Settings by resource name: all (every log), some (the first category), metrics.
+    $sampleSettings = @{
+        'log-contoso-prod' = 'all'; 'log-contoso-security' = 'all'; 'agw-public' = 'all'; 'kv-platform' = 'all'; 'evh-contoso-siem' = 'all'
+        'nsg-snet-app' = 'all'; 'nsg-snet-data' = 'some'; 'app-store' = 'all'; 'app-checkout' = 'all'; 'app-catalog' = 'some'; 'app-account' = 'some'
+        'kv-store' = 'all'; 'kv-checkout' = 'all'; 'aks-prod' = 'some'; 'sqldb-orders' = 'all'; 'sqldb-customers' = 'all'; 'sqldb-billing' = 'metrics'
+        'stcontosoarchive' = 'metrics'; 'stcontosolake' = 'metrics'; 'Contoso Platform' = 'all'; 'Contoso Apps Production' = 'some'
+    }
+
+    # Stand-ins for the Azure PowerShell commands that the script calls
+    function Get-SampleResource([string]$Id) {
+        if ($Id -match '^/subscriptions/([^/]+)$') { return [pscustomobject]@{ name = $sampleSubs[$Matches[1]]; type = 'microsoft.resources/subscriptions' } }
+        $sampleResources | Where-Object id -EQ $Id
+    }
+    function Import-Module { }
+    function Update-AzConfig { }
+    function Set-AzContext { }
+    function Get-AzContext { [pscustomobject]@{ Account = [pscustomobject]@{ Id = 'reader@contoso.example' }; Tenant = [pscustomobject]@{ Id = $sampleTenantId } } }
+    function Get-AzSubscription { foreach ($id in $sampleSubIds) { [pscustomobject]@{ Id = $id; Name = $sampleSubs[$id]; State = 'Enabled'; TenantId = $sampleTenantId } } }
+    function Invoke-AzRestMethod {
+        param($Method, $Path, $Payload)
+        if ($Path -like '/batch*') {
+            $responses = foreach ($request in ($Payload | ConvertFrom-Json).requests) {
+                $id, $kind = ($request.url -replace '\?.*$') -split '/providers/Microsoft.Insights/(?=[^/]+$)'
+                $value = switch ($kind) {
+                    'diagnosticSettings' { Get-AzDiagnosticSetting -ResourceId $id | ForEach-Object { @{ name = $_.Name; properties = $_ } } }
+                    'diagnosticSettingsCategories' { Get-AzDiagnosticSettingCategory -ResourceId $id | ForEach-Object { @{ name = $_.Name; properties = $_ } } }
+                    'dataCollectionRuleAssociations' { $sampleAssociations[$id] | Where-Object { $_ } | ForEach-Object { @{ id = $_.Id; name = $_.Name; properties = $_ } } }
+                }
+                @{ name = $request.name; httpStatusCode = 200; content = @{ value = @($value) } }
+            }
+            return [pscustomobject]@{ StatusCode = 200; Content = (@{ responses = @($responses) } | ConvertTo-Json -Depth 20) }
+        }
+        $query = ($Payload | ConvertFrom-Json).query
+        $rows = switch -Regex ($query) {
+            'datacollectionruleassociations' { break }
+            'datacollectionrules' { $sampleResources | Where-Object type -EQ 'microsoft.insights/datacollectionrules'; break }
+            "=~ 'microsoft.compute/virtualmachines/extensions'" { $sampleExtensions; break }
+            "=~ 'microsoft.compute/virtualmachines'" { $sampleResources | Where-Object type -In 'microsoft.compute/virtualmachines', 'microsoft.hybridcompute/machines'; break }
+            "=~ 'microsoft.operationalinsights/workspaces'" { $sampleResources | Where-Object type -EQ 'microsoft.operationalinsights/workspaces'; break }
+            "=~ 'microsoft.insights/components'" { $sampleResources | Where-Object type -EQ 'microsoft.insights/components'; break }
+            default { $sampleResources }
+        }
+        [pscustomobject]@{ StatusCode = 200; Content = (@{ data = @($rows) } | ConvertTo-Json -Depth 20) }
+    }
+    function Get-AzDiagnosticSettingCategory {
+        [CmdletBinding()] param($ResourceId)
+        $type = (Get-SampleResource $ResourceId).type
+        foreach ($name in $sampleLogCategories[$type]) { [pscustomobject]@{ Name = $name; CategoryType = 'Logs' } }
+        if ($type -in $sampleMetricsOnly -or ($sampleLogCategories.ContainsKey($type) -and $type -ne 'microsoft.resources/subscriptions')) { [pscustomobject]@{ Name = 'AllMetrics'; CategoryType = 'Metrics' } }
+    }
+    function Get-AzDiagnosticSetting {
+        [CmdletBinding()] param($ResourceId)
+        $resource = Get-SampleResource $ResourceId
+        $kind = $sampleSettings[$resource.name]
+        if (-not $kind) { return }
+        $log = switch ($kind) {
+            'all' { [pscustomobject]@{ CategoryGroup = 'allLogs'; Enabled = $true } }
+            'some' { [pscustomobject]@{ Category = $sampleLogCategories[$resource.type][0]; Enabled = $true } }
+        }
+        [pscustomobject]@{
+            Name = 'send-to-central'; Log = @($log); Metric = @([pscustomobject]@{ Category = 'AllMetrics'; Enabled = $true })
+            WorkspaceId = $sampleWorkspace
+            StorageAccountId = if ($resource.type -like '*subscriptions') { $sampleArchive } else { '' }
+            EventHubAuthorizationRuleId = if ($resource.type -like '*vaults') { $sampleEventHub } else { '' }
+            EventHubName = if ($resource.type -like '*vaults') { 'siem' } else { '' }
+        }
+    }
+    function Get-AzDataCollectionRuleAssociation { [CmdletBinding()] param($ResourceUri) $sampleAssociations[$ResourceUri] }
+    function Get-AzOperationalInsightsWorkspace {
+        [CmdletBinding()] param($ResourceGroupName, $Name)
+        [pscustomobject]@{ Sku = 'PerGB2018'; RetentionInDays = ($sampleResources | Where-Object name -EQ $Name).properties.retentionInDays; CustomerId = $sampleTenantId }
+    }
+    function Get-AzOperationalInsightsTable {
+        [CmdletBinding()] param($ResourceGroupName, $WorkspaceName)
+        foreach ($t in @('Heartbeat', 'Analytics', 90), @('Perf', 'Analytics', 90), @('AzureDiagnostics', 'Analytics', 90), @('ContainerLogV2', 'Basic', 30), @('Syslog', 'Analytics', 90)) {
+            [pscustomobject]@{ Name = $t[0]; Plan = $t[1]; RetentionInDays = $t[2]; TotalRetentionInDays = 365; ArchiveRetentionInDays = 365 - $t[2] }
+        }
+    }
+    function Get-AzApplicationInsights { [CmdletBinding()] param($ResourceGroupName, $Name, [switch]$Full) [pscustomobject]@{ Name = $Name } }
+}
+#endregion Sample data
+
 #region Start
 $startedAt = Get-Date
+$previousReport = if ($CompareWith) { Import-EarlierReport -Path $CompareWith } else { $null }
 Write-Log "Starting Azure observability inventory" "INFO"
 Write-Log "OutputPath: $OutputPath" "INFO"
 
@@ -2675,11 +2906,25 @@ if (-not $SkipDiagnosticSettings) {
 $currentSubscriptionId = ""
 $processed = 0
 $totalResources = Get-SafeCount $resources
+$batch = @{}
+$batchSize = 200
+$settingsPath = "{0}/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview"
+$categoriesPath = "{0}/providers/Microsoft.Insights/diagnosticSettingsCategories?api-version=2021-05-01-preview"
 foreach ($resource in $resources) {
     $processed++
     if ($processed -eq 1 -or $processed % 100 -eq 0 -or $processed -eq $totalResources) {
         Write-Log "Diagnostic inventory: $processed/$totalResources" "INFO"
     }
+
+    if (($processed - 1) % $batchSize -eq 0) {
+        $block = @($resources | Select-Object -Skip ($processed - 1) -First $batchSize)
+        $paths = @(
+            if (-not $SkipDiagnosticCategories) { $block | ForEach-Object { $categoriesPath -f $_.Id } }
+            if (-not $SkipDiagnosticSettings) { $block | ForEach-Object { $settingsPath -f $_.Id } }
+        )
+        $batch = Get-ArmBatchResult -Path $paths
+    }
+    $usedCommand = $false
 
     if ($currentSubscriptionId -ne $resource.SubscriptionId) {
         try {
@@ -2703,7 +2948,17 @@ foreach ($resource in $resources) {
     $categoryError = ""
     if (-not $SkipDiagnosticCategories) {
         try {
-            $supportedCategories = @(Get-AzDiagnosticSettingCategory -ResourceId $resource.Id -ErrorAction Stop -WarningAction SilentlyContinue)
+            $fromBatch = $batch[($categoriesPath -f $resource.Id)]
+            if ($fromBatch) {
+                if ($fromBatch.Error) { throw $fromBatch.Error }
+                $supportedCategories = @($fromBatch.Items | ForEach-Object {
+                    [pscustomobject]@{ Name = $_.name; CategoryType = Get-ObjValue -Object $_.properties -Names @("categoryType") }
+                })
+            }
+            else {
+                $usedCommand = $true
+                $supportedCategories = @(Get-AzDiagnosticSettingCategory -ResourceId $resource.Id -ErrorAction Stop -WarningAction SilentlyContinue)
+            }
         }
         catch {
             $categoryError = $_.Exception.Message
@@ -2722,7 +2977,17 @@ foreach ($resource in $resources) {
     $settingError = ""
     if (-not $SkipDiagnosticSettings) {
         try {
-            $settings = @(Get-AzDiagnosticSetting -ResourceId $resource.Id -ErrorAction Stop -WarningAction SilentlyContinue)
+            $fromBatch = $batch[($settingsPath -f $resource.Id)]
+            if ($fromBatch) {
+                if ($fromBatch.Error) { throw $fromBatch.Error }
+                $settings = @($fromBatch.Items | ForEach-Object {
+                    $_.properties | Add-Member -NotePropertyName Name -NotePropertyValue $_.name -Force -PassThru
+                })
+            }
+            else {
+                $usedCommand = $true
+                $settings = @(Get-AzDiagnosticSetting -ResourceId $resource.Id -ErrorAction Stop -WarningAction SilentlyContinue)
+            }
         }
         catch {
             $settingError = $_.Exception.Message
@@ -2939,7 +3204,7 @@ foreach ($resource in $resources) {
         SettingCollectionError     = $settingError
     })
 
-    if ($ThrottleDelayMs -gt 0) { Start-Sleep -Milliseconds $ThrottleDelayMs }
+    if ($usedCommand -and $ThrottleDelayMs -gt 0) { Start-Sleep -Milliseconds $ThrottleDelayMs }
 }
 #endregion Diagnostic Settings collection
 
@@ -3051,15 +3316,25 @@ if ($machineDcraScanEnabled) {
     }
     $existingAssociationIds = @{}
     foreach ($row in $dcraRows) { $existingAssociationIds[$row.Id.ToLowerInvariant()] = $true }
+    $associationsPath = "{0}/providers/Microsoft.Insights/dataCollectionRuleAssociations?api-version=2022-06-01"
+    $batch = Get-ArmBatchResult -Path @($machines | ForEach-Object { $associationsPath -f $_.id })
     $machineIndex = 0
     foreach ($m in $machines) {
         $machineIndex++
         if ($machineIndex -eq 1 -or $machineIndex % 100 -eq 0 -or $machineIndex -eq (Get-SafeCount $machines)) {
-            Write-Log "Deep DCRA scan: $machineIndex/$((Get-SafeCount $machines))" "INFO"
+            Write-Log "Data collection rules of machines: $machineIndex/$((Get-SafeCount $machines))" "INFO"
         }
         try {
-            Set-AzContext -SubscriptionId ([string]$m.subscriptionId) | Out-Null
-            $associations = @(Get-AzDataCollectionRuleAssociation -ResourceUri ([string]$m.id) -ErrorAction Stop)
+            $fromBatch = $batch[($associationsPath -f $m.id)]
+            if ($fromBatch) {
+                if ($fromBatch.Error) { throw $fromBatch.Error }
+                $associations = $fromBatch.Items
+            }
+            else {
+                Set-AzContext -SubscriptionId ([string]$m.subscriptionId) | Out-Null
+                $associations = @(Get-AzDataCollectionRuleAssociation -ResourceUri ([string]$m.id) -ErrorAction Stop)
+                if ($ThrottleDelayMs -gt 0) { Start-Sleep -Milliseconds $ThrottleDelayMs }
+            }
             foreach ($assoc in $associations) {
                 $assocId = [string](Get-ObjValue -Object $assoc -Names @("Id", "id"))
                 if ([string]::IsNullOrWhiteSpace($assocId) -or $existingAssociationIds.ContainsKey($assocId.ToLowerInvariant())) { continue }
@@ -3086,7 +3361,6 @@ if ($machineDcraScanEnabled) {
                 Message          = $_.Exception.Message
             })
         }
-        if ($ThrottleDelayMs -gt 0) { Start-Sleep -Milliseconds $ThrottleDelayMs }
     }
 }
 
@@ -3185,7 +3459,7 @@ resources
             Location                         = [string]$w.location
             Sku                              = [string]$sku
             RetentionInDays                  = [string]$retention
-            DailyQuotaGb                     = [string](Get-ObjValue -Object $w.properties -Names @("workspaceCapping") -Default "")
+            DailyQuotaGb                     = [string](Get-ObjValue -Object (Get-ObjValue -Object $w.properties -Names @("workspaceCapping")) -Names @("dailyQuotaGb") -Default "")
             PublicNetworkAccessForIngestion  = [string](Get-ObjValue -Object $w.properties -Names @("publicNetworkAccessForIngestion"))
             PublicNetworkAccessForQuery      = [string](Get-ObjValue -Object $w.properties -Names @("publicNetworkAccessForQuery"))
             CustomerId                       = [string](Get-ObjValue -Object $workspaceDetail -Names @("CustomerId"))
@@ -3232,17 +3506,18 @@ resources
     foreach ($app in $apps) {
         $subId = [string]$app.subscriptionId
         $subName = $subscriptionMap[$subId.ToLowerInvariant()]
-        $detail = $null
-        try {
-            Set-AzContext -SubscriptionId $subId | Out-Null
-            $detail = Get-AzApplicationInsights -ResourceGroupName ([string]$app.resourceGroup) -Name ([string]$app.name) -Full -ErrorAction Stop
-        }
-        catch {
-            $errors.Add([pscustomobject]@{ Stage = "GetApplicationInsights"; SubscriptionName = $subName; ResourceName = [string]$app.name; ResourceType = "microsoft.insights/components"; ResourceId = [string]$app.id; Message = $_.Exception.Message })
-        }
-
+        # Only the classic resources have no workspace here, so the extra request is only for them.
         $workspaceId = [string](Get-ObjValue -Object $app.properties -Names @("WorkspaceResourceId", "workspaceResourceId"))
-        if ([string]::IsNullOrWhiteSpace($workspaceId)) { $workspaceId = [string](Get-ObjValue -Object $detail -Names @("WorkspaceResourceId")) }
+        if ([string]::IsNullOrWhiteSpace($workspaceId)) {
+            try {
+                Set-AzContext -SubscriptionId $subId | Out-Null
+                $detail = Get-AzApplicationInsights -ResourceGroupName ([string]$app.resourceGroup) -Name ([string]$app.name) -Full -ErrorAction Stop
+                $workspaceId = [string](Get-ObjValue -Object $detail -Names @("WorkspaceResourceId"))
+            }
+            catch {
+                $errors.Add([pscustomobject]@{ Stage = "GetApplicationInsights"; SubscriptionName = $subName; ResourceName = [string]$app.name; ResourceType = "microsoft.insights/components"; ResourceId = [string]$app.id; Message = $_.Exception.Message })
+            }
+        }
         $appInsightsRows.Add([pscustomobject]@{
             SubscriptionName   = $subName
             SubscriptionId     = $subId
@@ -3317,7 +3592,8 @@ $metadata = [pscustomobject]@{
     StartedAtLocal   = $startedAt.ToString("yyyy-MM-dd HH:mm:ss zzz")
     TenantId         = $tenantIdValue
     Account          = $accountValue
-    Host             = [System.Environment]::MachineName
+    Host             = if ($SampleData) { "sample" } else { [System.Environment]::MachineName }
+    Version          = $script:reportVersion
     PowerShell       = $PSVersionTable.PSVersion.ToString()
     SubscriptionCount = (Get-SafeCount $subscriptions)
     ResourceCount    = (Get-SafeCount $resources)
@@ -3363,6 +3639,17 @@ $report = [pscustomobject]@{
     workspaceTables        = @(ConvertTo-ObjectArray $workspaceTableRows)
     appInsights            = @(ConvertTo-ObjectArray $appInsightsRows)
     errors                 = @(ConvertTo-ObjectArray $errors)
+    comparison             = $null
+}
+
+if ($SampleData -and -not $previousReport) { $previousReport = New-SampleEarlierReport -Report $report }
+if ($previousReport) { $report.comparison = Compare-Report -Current $report -Previous $previousReport }
+if ($Anonymize) {
+    Write-Log "Replacing names, IDs and addresses with labels" "INFO"
+    $report = ConvertTo-AnonymousReport -Report $report
+    $metadata = $report.metadata
+    $errors = New-Object System.Collections.Generic.List[object]
+    foreach ($item in $report.errors) { $errors.Add($item) }
 }
 #endregion Summary
 
@@ -3376,16 +3663,17 @@ New-DirectoryIfNeeded -Path $assetsDir
 Write-Log "Output directories validated: OutputPath='$OutputPath', DataPath='$dataDir', AssetsPath='$assetsDir'" "DEBUG"
 
 $csvExports = @(
-    @{ Name = "resources-coverage";            Object = $coverageRows;        File = "resources-coverage.csv" },
-    @{ Name = "diagnostic-settings";           Object = $diagnosticRows;      File = "diagnostic-settings.csv" },
-    @{ Name = "diagnostic-destinations";       Object = $destinationRows;     File = "diagnostic-destinations.csv" },
-    @{ Name = "category-matrix";               Object = $categoryRows;        File = "category-matrix.csv" },
-    @{ Name = "dcrs";                          Object = $dcrRows;             File = "dcrs.csv" },
-    @{ Name = "dcr-associations";              Object = $dcraRows;            File = "dcr-associations.csv" },
-    @{ Name = "vm-agents";                     Object = $vmAgentRows;         File = "vm-agents.csv" },
-    @{ Name = "log-analytics-workspaces";      Object = $workspaceRows;       File = "log-analytics-workspaces.csv" },
-    @{ Name = "log-analytics-tables";          Object = $workspaceTableRows;  File = "log-analytics-tables.csv" },
-    @{ Name = "application-insights";          Object = $appInsightsRows;     File = "application-insights.csv" }
+    @{ Name = "resources-coverage";            Object = $report.resourcesCoverage; File = "resources-coverage.csv" }
+    @{ Name = "diagnostic-settings";           Object = $report.diagnosticSettings; File = "diagnostic-settings.csv" }
+    @{ Name = "diagnostic-destinations";       Object = $report.diagnosticDestinations; File = "diagnostic-destinations.csv" }
+    @{ Name = "category-matrix";               Object = $report.categoryMatrix; File = "category-matrix.csv" }
+    @{ Name = "dcrs";                          Object = $report.dcrs; File = "dcrs.csv" }
+    @{ Name = "dcr-associations";              Object = $report.dcrAssociations; File = "dcr-associations.csv" }
+    @{ Name = "vm-agents";                     Object = $report.vmAgents; File = "vm-agents.csv" }
+    @{ Name = "log-analytics-workspaces";      Object = $report.workspaces; File = "log-analytics-workspaces.csv" }
+    @{ Name = "log-analytics-tables";          Object = $report.workspaceTables; File = "log-analytics-tables.csv" }
+    @{ Name = "application-insights";          Object = $report.appInsights; File = "application-insights.csv" }
+    if ($report.comparison) { @{ Name = "changes"; Object = $report.comparison.Changes; File = "changes.csv" } }
 )
 
 foreach ($export in $csvExports) {
@@ -3408,7 +3696,7 @@ catch {
             SubscriptionName = ""
             ResourceName     = "observability-report.json"
             ResourceType     = "json"
-            ResourceId       = Join-Path $dataDir "observability-report.json"
+            ResourceId       = "observability-report.json"
             Message          = $jsonErrorMessage
         }) | Out-Null
     }
@@ -3425,6 +3713,7 @@ try { $report.errors = @(ConvertTo-ObjectArray $errors) } catch { }
 Write-Log "Generating HTML" "INFO"
 Write-HtmlAssets -AssetsPath $assetsDir -DataPath $dataDir -ReportObject $report
 New-ReportPage -OutputPath $OutputPath -Page "overview" -FileName "index.html"
+New-ReportPage -OutputPath $OutputPath -Page "changes" -FileName "changes.html"
 New-ReportPage -OutputPath $OutputPath -Page "resources" -FileName "resources.html"
 New-ReportPage -OutputPath $OutputPath -Page "diagnostics" -FileName "diagnostics.html"
 New-ReportPage -OutputPath $OutputPath -Page "categories" -FileName "categories.html"
